@@ -3,25 +3,30 @@
 -- build(kind, cf, scale) → model, root, muzzle(Attachment: 발사 위치)
 -- 앞 = Root 의 -Z
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("RunnerShared"):WaitForChild("Config"))
 
 local V = Vector3.new
 local BALL, BLOCK, CYL, WEDGE = Enum.PartType.Ball, Enum.PartType.Block, Enum.PartType.Cylinder, Enum.PartType.Wedge
 local NEON, SMOOTH, METAL, GLASS = Enum.Material.Neon, Enum.Material.SmoothPlastic, Enum.Material.Metal, Enum.Material.Glass
+local SANDSTONE, ICE, SNOW, GRANITE, CRACKEDLAVA, DIAMONDPLATE = Enum.Material.Sandstone, Enum.Material.Ice, Enum.Material.Snow, Enum.Material.Granite, Enum.Material.CrackedLava, Enum.Material.DiamondPlate
 local C3 = Color3.fromRGB
 local BLACK, WHITE = C3(15, 15, 20), C3(255, 255, 255)
 
 local MonsterModels = {}
 
 -- 만들기 도우미: add(shape, size, offset(CFrame 또는 Vector3), color, material?, extra?)
+-- extra.anim = { kind = "wingL"|"wingR"|"tentacle"|"rotor"|"tail"|"snake"|"armL"|"armR"|"float"|"spinY"|"balloon"|"jaw"|"frill"|"antenna", speed?, amp?, phase? }
+--   지정 시 Motor6D 로 연결되어 클라이언트 RunnerMonsterFx 가 60fps 로 자연스럽게 관절 애니메이션 재생
 local function builder(model: Model, root: BasePart, cf: CFrame, s: number)
 	return function(shape, size: Vector3, offset, color: Color3, material: Enum.Material?, extra: { [string]: any }?)
 		local p = Instance.new("Part")
 		p.Shape = shape
 		p.Size = size * s
 		local off = if typeof(offset) == "Vector3" then CFrame.new(offset) else offset
-		p.CFrame = cf * CFrame.new(off.Position * s) * off.Rotation
+		local localCf = CFrame.new(off.Position * s) * off.Rotation
+		p.CFrame = cf * localCf
 		p.Color = color
 		p.Material = material or SMOOTH
 		p.TopSurface = Enum.SurfaceType.Smooth
@@ -30,15 +35,36 @@ local function builder(model: Model, root: BasePart, cf: CFrame, s: number)
 		p.CanQuery = false
 		p.CanTouch = false
 		p.Massless = true
+		local anim = nil
 		if extra then
 			for k, v in extra do
-				(p :: any)[k] = v
+				if k == "anim" then
+					anim = v
+				else
+					(p :: any)[k] = v
+				end
 			end
 		end
-		local w = Instance.new("WeldConstraint")
-		w.Part0 = root
-		w.Part1 = p
-		w.Parent = p
+		if anim then
+			local m = Instance.new("Motor6D")
+			m.Name = "AnimJoint"
+			m.Part0 = root
+			m.Part1 = p
+			m.C0 = localCf
+			m.C1 = CFrame.new()
+			m:SetAttribute("AnimKind", if typeof(anim) == "table" then anim.kind else tostring(anim))
+			m:SetAttribute("AnimSpeed", if typeof(anim) == "table" and anim.speed then anim.speed else 3.2)
+			m:SetAttribute("AnimAmp", if typeof(anim) == "table" and anim.amp then anim.amp else 0.35)
+			m:SetAttribute("AnimPhase", if typeof(anim) == "table" and anim.phase then anim.phase else 0)
+			m:SetAttribute("AnimScale", s)
+			m.Parent = p
+			CollectionService:AddTag(m, "MonsterAnimJoint")
+		else
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = root
+			w.Part1 = p
+			w.Parent = p
+		end
 		p.Parent = model
 		return p
 	end
@@ -92,17 +118,19 @@ function Kinds.scorpion(add, boss)
 	add(BALL, V(2, 1.2, 1.8), V(0, 0.1, -2), c)
 	eyes(add, 0.5, -2.7, 0.45, 0.4, BLACK)
 	for _, sx in { -1, 1 } do
-		add(BLOCK, V(0.5, 0.5, 2.2), V(sx * 1.6, 0, -2.6), dark)
-		add(BALL, V(1.3, 0.8, 1.4), V(sx * 1.9, 0, -3.9), dark)
+		local armAnim = { kind = if sx < 0 then "armL" else "armR", speed = 3.4, amp = 0.25 }
+		add(BLOCK, V(0.5, 0.5, 2.2), V(sx * 1.6, 0, -2.6), dark, nil, { anim = armAnim })
+		add(BALL, V(1.3, 0.8, 1.4), V(sx * 1.9, 0, -3.9), dark, nil, { anim = armAnim })
 		for k = -1, 1 do
-			add(BLOCK, V(1.8, 0.25, 0.3), rot(0, 0, sx * -25, V(sx * 2, -0.5, k * 1.1)), dark)
+			add(BLOCK, V(1.8, 0.25, 0.3), rot(0, 0, sx * -25, V(sx * 2, -0.5, k * 1.1)), dark, nil, { anim = { kind = "tentacle", speed = 5.5, amp = 0.16, phase = k * 1.1 + sx } })
 		end
 	end
 	local tail = { V(0, 0.6, 2.2), V(0, 1.6, 2.8), V(0, 2.8, 2.6), V(0, 3.8, 1.8), V(0, 4.3, 0.8) }
 	for i, p in tail do
-		add(BALL, V(1, 1, 1) * (1.2 - i * 0.09), p, c)
+		add(BALL, V(1, 1, 1) * (1.2 - i * 0.09), p, c, nil, { anim = { kind = "tail", speed = 3.6, amp = 0.08 * i, phase = i * 0.45 } })
 	end
-	add(BALL, V(0.8, 0.8, 0.8), V(0, 4.3, -0.1), if boss then C3(80, 255, 120) else C3(255, 200, 60), NEON)
+	local stinger = add(BALL, V(0.8, 0.8, 0.8), V(0, 4.3, -0.1), if boss then C3(80, 255, 120) else C3(255, 200, 60), NEON, { anim = { kind = "tail", speed = 3.6, amp = 0.45, phase = 2.5 } })
+	sparks(stinger, if boss then C3(80, 255, 120) else C3(255, 200, 60), 8)
 	return V(0, 4.3, -0.5)
 end
 
@@ -132,8 +160,8 @@ function Kinds.yeti(add, boss)
 	eyes(add, 3, -1.4, 0.45, 0.45, if boss then C3(80, 220, 255) else WHITE, boss)
 	add(BLOCK, V(1, 0.3, 0.3), V(0, 2.1, -1.4), BLACK)
 	for _, sx in { -1, 1 } do
-		add(BALL, V(1.3, 3.2, 1.3), rot(0, 0, sx * 15, V(sx * 2.2, 0.2, 0)), fur)
-		add(BALL, V(1.4, 1, 1.8), V(sx * 1, -2.2, -0.4), fur)
+		add(BALL, V(1.3, 3.2, 1.3), rot(0, 0, sx * 15, V(sx * 2.2, 0.2, 0)), fur, SNOW, { anim = { kind = if sx < 0 then "armL" else "armR", speed = 2.8, amp = 0.32 } })
+		add(BALL, V(1.4, 1, 1.8), V(sx * 1, -2.2, -0.4), fur, SNOW)
 	end
 	if boss then
 		for _, sx in { -1, 1 } do
@@ -164,7 +192,7 @@ function Kinds.octopus(add, boss)
 		for j = 1, 3 do
 			local r = 1.1 + j * 0.6
 			local sz = 0.95 - j * 0.17
-			add(BALL, V(sz, sz, sz), V(math.cos(a) * r, -1.2 - j * 0.45, math.sin(a) * r), color)
+			add(BALL, V(sz, sz, sz), V(math.cos(a) * r, -1.2 - j * 0.45, math.sin(a) * r), color, nil, { anim = { kind = "tentacle", speed = 3.8, amp = 0.14 * j, phase = a + j * 0.6 } })
 		end
 	end
 	return V(0, -0.55, -2.2)
@@ -178,10 +206,11 @@ function Kinds.eel(add)
 	local body, glow = C3(40, 70, 140), C3(255, 240, 60)
 	for i = 0, 7 do
 		local p = V(0, i * 0.9, math.sin(i * 0.9) * 0.8)
-		add(BALL, V(1.5, 1.5, 1.5) * (1 - i * 0.04), p, body)
+		local segAnim = { kind = "snake", speed = 4.5, amp = 0.32, phase = i * 0.65 }
+		add(BALL, V(1.5, 1.5, 1.5) * (1 - i * 0.04), p, body, nil, { anim = segAnim })
 		if i % 2 == 0 then
-			add(BALL, V(0.5, 0.5, 0.5), p + V(0.6, 0, 0), glow, NEON)
-			add(BALL, V(0.5, 0.5, 0.5), p + V(-0.6, 0, 0), glow, NEON)
+			add(BALL, V(0.5, 0.5, 0.5), p + V(0.6, 0, 0), glow, NEON, { anim = segAnim })
+			add(BALL, V(0.5, 0.5, 0.5), p + V(-0.6, 0, 0), glow, NEON, { anim = segAnim })
 		end
 	end
 	add(BALL, V(1.8, 1.4, 2.6), V(0, 7.6, -0.6), body)
@@ -202,9 +231,9 @@ function Kinds.lizard(add, boss)
 	add(BALL, V(1.8, 0.6, 3.6), V(0, -0.5, 0), belly)
 	add(BALL, V(1.7, 1.2, 2.2), V(0, 0.3, -3), c)
 	eyes(add, 0.85, -3.3, 0.65, 0.55, eye, false)
-	add(BLOCK, V(0.3, 0.1, 1.4), V(0, 0, -4.4), C3(255, 110, 140))
+	add(BLOCK, V(0.3, 0.1, 1.4), V(0, 0, -4.4), C3(255, 110, 140), nil, { anim = { kind = "jaw", speed = 5, amp = 0.35 } })
 	for i = 1, 4 do
-		add(BALL, V(1.3, 1, 1.6) * (1.1 - i * 0.18), V(0, 0, 2 + i * 1.2), c)
+		add(BALL, V(1.3, 1, 1.6) * (1.1 - i * 0.18), V(0, 0, 2 + i * 1.2), c, nil, { anim = { kind = "snake", speed = 3.8, amp = 0.18 * i, phase = i * 0.55 } })
 	end
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1.4, 1.3 } do
@@ -226,13 +255,13 @@ Kinds.lizardking = function(add)
 end
 
 function Kinds.drone(add)
-	add(CYL, V(0.7, 4, 4), rot(0, 0, 90, V(0, 0, 0)), C3(50, 50, 64), METAL)
+	add(CYL, V(0.7, 4, 4), rot(0, 0, 90, V(0, 0, 0)), C3(50, 50, 64), DIAMONDPLATE)
 	add(CYL, V(0.3, 4.6, 4.6), rot(0, 0, 90, V(0, -0.1, 0)), C3(0, 255, 240), NEON)
 	local eye = add(BALL, V(1.2, 1.2, 1.2), V(0, -0.3, -1.6), C3(255, 40, 60), NEON)
-	for _, p in { V(2, 0.5, 2), V(-2, 0.5, 2), V(2, 0.5, -2), V(-2, 0.5, -2) } do
-		add(BLOCK, V(1.8, 0.1, 0.3), CFrame.new(p) * CFrame.Angles(0, 0.6, 0), C3(200, 200, 210))
+	for i, p in { V(2, 0.5, 2), V(-2, 0.5, 2), V(2, 0.5, -2), V(-2, 0.5, -2) } do
+		add(BLOCK, V(1.8, 0.1, 0.3), CFrame.new(p) * CFrame.Angles(0, 0.6, 0), C3(200, 200, 210), METAL, { anim = { kind = "rotor", speed = 22, phase = i * 0.8 } })
 	end
-	sparks(eye, C3(255, 80, 100), 4)
+	sparks(eye, C3(255, 80, 100), 6)
 	return V(0, -0.3, -2.2)
 end
 
@@ -240,15 +269,16 @@ function Kinds.dragon(add)
 	local c, glow = C3(60, 20, 90), C3(200, 60, 255)
 	for i = 0, 6 do
 		local p = V(math.sin(i * 0.8) * 1.4, -i * 0.5, i * 1.6)
-		add(BALL, V(2.4, 2.4, 2.4) * (1 - i * 0.08), p, c, METAL)
-		add(BLOCK, V(0.3, 1, 0.3), p + V(0, 1.2, 0), glow, NEON)
+		local sAnim = if i > 0 then { kind = "snake", speed = 3.6, amp = 0.22 * i, phase = i * 0.6 } else nil
+		add(BALL, V(2.4, 2.4, 2.4) * (1 - i * 0.08), p, c, METAL, if sAnim then { anim = sAnim } else nil)
+		add(BLOCK, V(0.3, 1, 0.3), p + V(0, 1.2, 0), glow, NEON, if sAnim then { anim = sAnim } else nil)
 	end
 	add(BLOCK, V(2.4, 1.8, 3.4), V(0, 0.6, -2.2), c, METAL)
-	add(BLOCK, V(2, 0.6, 2.4), V(0, -0.5, -2.6), c, METAL)
+	add(BLOCK, V(2, 0.6, 2.4), V(0, -0.5, -2.6), c, METAL, { anim = { kind = "jaw", speed = 2.8, amp = 0.18 } })
 	eyes(add, 1.2, -3.9, 0.7, 0.55, C3(255, 230, 60), true)
 	for _, sx in { -1, 1 } do
 		add(BLOCK, V(0.4, 0.4, 2.2), rot(30, sx * 15, 0, V(sx * 0.8, 1.9, -1.4)), glow, NEON)
-		add(BLOCK, V(5, 0.2, 3), rot(0, 0, sx * -20, V(sx * 3.4, 1.4, 1.5)), glow, NEON, { Transparency = 0.35 })
+		add(BLOCK, V(5, 0.2, 3), rot(0, 0, sx * -20, V(sx * 3.4, 1.4, 1.5)), glow, NEON, { Transparency = 0.35, anim = { kind = if sx < 0 then "wingL" else "wingR", speed = 3.8, amp = 0.38 } })
 	end
 	return V(0, 0, -4.2)
 end
@@ -260,7 +290,7 @@ function Kinds.imp(add)
 	eyes(add, 1.9, -0.8, 0.45, 0.45, C3(255, 230, 60), true)
 	for _, sx in { -1, 1 } do
 		add(BLOCK, V(0.35, 1.2, 0.35), rot(0, 0, sx * -25, V(sx * 0.6, 2.8, 0)), BLACK)
-		add(BLOCK, V(2.4, 1.6, 0.1), rot(0, sx * 25, sx * -15, V(sx * 1.8, 1, 0.8)), C3(70, 10, 10))
+		add(BLOCK, V(2.4, 1.6, 0.1), rot(0, sx * 25, sx * -15, V(sx * 1.8, 1, 0.8)), C3(70, 10, 10), nil, { anim = { kind = if sx < 0 then "wingL" else "wingR", speed = 6.5, amp = 0.45 } })
 	end
 	add(BLOCK, V(0.25, 0.25, 2), rot(-30, 0, 0, V(0, -0.6, 1.6)), c)
 	local hand = add(BALL, V(0.9, 0.9, 0.9), V(1.4, 0.2, -0.8), C3(255, 140, 30), NEON)
@@ -311,10 +341,10 @@ function Kinds.robot(add, boss)
 	add(BLOCK, V(0.15, 1, 0.15), V(0.5, 3.2, 0), dark)
 	add(BALL, V(0.4, 0.4, 0.4), V(0.5, 3.8, 0), C3(255, 200, 0), NEON)
 	for _, sx in { -1, 1 } do
-		add(BLOCK, V(0.8, 2.4, 0.8), V(sx * 1.7, -0.1, 0), dark, METAL)
+		add(BLOCK, V(0.8, 2.4, 0.8), V(sx * 1.7, -0.1, 0), dark, DIAMONDPLATE, { anim = { kind = if sx < 0 then "armL" else "armR", speed = 2.6, amp = 0.25 } })
 		add(BLOCK, V(0.9, 1.6, 0.9), V(sx * 0.6, -2.1, 0), dark, METAL)
 		if boss then
-			add(BLOCK, V(1.6, 0.8, 1.6), V(sx * 1.8, 1.3, 0), C3(255, 200, 0), METAL)
+			add(BLOCK, V(1.6, 0.8, 1.6), V(sx * 1.8, 1.3, 0), C3(255, 200, 0), DIAMONDPLATE)
 		end
 	end
 	add(CYL, V(1.6, 0.7, 0.7), rot(0, 90, 0, V(1.7, -0.8, -1)), dark, METAL)
@@ -353,8 +383,9 @@ function Kinds.alien(add)
 	add(BALL, V(2.4, 2.6, 2.4), V(0, 1.6, 0), c)
 	for _, sx in { -1, 1 } do
 		add(BALL, V(0.8, 1.1, 0.4), rot(0, 0, sx * -20, V(sx * 0.55, 1.8, -1.05)), BLACK)
-		add(BLOCK, V(0.12, 1.2, 0.12), rot(0, 0, sx * -20, V(sx * 0.5, 3.2, 0)), c)
-		add(BALL, V(0.4, 0.4, 0.4), V(sx * 0.75, 3.8, 0), C3(255, 80, 220), NEON)
+		local antAnim = { kind = "antenna", speed = 5.2, amp = 0.22, phase = sx }
+		add(BLOCK, V(0.12, 1.2, 0.12), rot(0, 0, sx * -20, V(sx * 0.5, 3.2, 0)), c, nil, { anim = antAnim })
+		add(BALL, V(0.4, 0.4, 0.4), V(sx * 0.75, 3.8, 0), C3(255, 80, 220), NEON, { anim = antAnim })
 	end
 	add(BALL, V(1.4, 1.8, 1.2), V(0, -0.2, 0), c)
 	add(CYL, V(1.2, 0.5, 0.5), rot(0, 90, 0, V(0.9, 0, -0.8)), C3(200, 200, 220), METAL)
@@ -444,9 +475,10 @@ function Kinds.satan(add)
 		add(BLOCK, V(0.32, 0.9, 0.32), rot(0, 0, sx * -25, V(sx * 0.55, 2.65, -0.1)), horn)
 		add(BLOCK, V(0.22, 0.7, 0.22), rot(-20, 0, sx * -60, V(sx * 0.95, 3.1, -0.15)), horn)
 		-- 박쥐 날개 (뼈대 + 막)
-		add(BLOCK, V(0.15, 0.15, 2.4), rot(0, sx * 60, sx * -25, V(sx * 1.4, 1.3, 0.8)), horn)
+		local wingAnim = { kind = if sx < 0 then "wingL" else "wingR", speed = 6.2, amp = 0.42 }
+		add(BLOCK, V(0.15, 0.15, 2.4), rot(0, sx * 60, sx * -25, V(sx * 1.4, 1.3, 0.8)), horn, nil, { anim = wingAnim })
 		for k = 0, 2 do
-			add(WEDGE, V(0.08, 1.4 - k * 0.25, 0.9), rot(0, sx * 70, sx * (-10 + k * 25), V(sx * (1.2 + k * 0.45), 0.7 - k * 0.1, 0.9 + k * 0.2)), dark)
+			add(WEDGE, V(0.08, 1.4 - k * 0.25, 0.9), rot(0, sx * 70, sx * (-10 + k * 25), V(sx * (1.2 + k * 0.45), 0.7 - k * 0.1, 0.9 + k * 0.2)), dark, nil, { anim = wingAnim })
 		end
 		-- 팔다리
 		add(BALL, V(0.55, 1.3, 0.55), rot(0, 0, sx * 25, V(sx * 1.05, 0.1, 0)), red)
@@ -527,9 +559,9 @@ function Kinds.cerberus(add)
 	end
 	-- 뱀 꼬리
 	for i = 1, 7 do
-		add(BALL, V(1, 1, 1) * (1.2 - i * 0.08), V(math.sin(i * 0.9) * 0.8, 1 + i * 0.45, 5.6 + i * 0.55), C3(40, 90, 40))
+		add(BALL, V(1, 1, 1) * (1.2 - i * 0.08), V(math.sin(i * 0.9) * 0.8, 1 + i * 0.45, 5.6 + i * 0.55), C3(40, 90, 40), GRANITE, { anim = { kind = "snake", speed = 4.2, amp = 0.18 * i, phase = i * 0.5 } })
 	end
-	add(BALL, V(0.9, 0.7, 1.2), V(math.sin(7.2) * 0.8, 4.4, 9.8), C3(40, 90, 40))
+	add(BALL, V(0.9, 0.7, 1.2), V(math.sin(7.2) * 0.8, 4.4, 9.8), C3(40, 90, 40), GRANITE, { anim = { kind = "snake", speed = 4.2, amp = 1.4, phase = 4 } })
 	local snakeEye = add(BALL, V(0.25, 0.25, 0.25), V(math.sin(7.2) * 0.8 + 0.3, 4.6, 9.3), C3(120, 255, 80), NEON)
 	local _ = snakeEye
 	local core = add(BALL, V(1.2, 1.2, 1.2), V(0, 0.8, -4.2), lava, NEON, { Transparency = 0.3 })
@@ -540,13 +572,14 @@ end
 -- 대왕 예티 (설산 보스): 덥수룩한 털, 얼음 뿔/건틀릿/등가시, 빛나는 눈, 눈보라 아우라
 Kinds.bigyeti = function(add)
 	local fur, shade, face, ice = C3(240, 246, 255), C3(205, 220, 240), C3(120, 150, 190), C3(140, 220, 255)
-	add(BALL, V(5, 5.6, 4.2), V(0, 0, 0), fur)
-	add(BALL, V(3.6, 3.8, 1.2), V(0, -0.3, -1.75), shade)
+	add(BALL, V(5, 5.6, 4.2), V(0, 0, 0), fur, SNOW)
+	add(BALL, V(3.6, 3.8, 1.2), V(0, -0.3, -1.75), shade, SNOW)
 	for _, sx in { -1, 1 } do
-		add(BALL, V(2.7, 2.5, 2.7), V(sx * 2.4, 1.9, 0), fur)
-		add(BALL, V(1.9, 3.8, 1.9), rot(0, 0, sx * 18, V(sx * 3.4, -0.1, -0.3)), fur)
-		add(BALL, V(2.5, 2.3, 2.5), V(sx * 3.9, -2.3, -0.6), shade)
-		add(BLOCK, V(2.7, 1, 2.7), V(sx * 3.9, -1.5, -0.6), ice, GLASS, { Transparency = 0.25 })
+		local yArm = { kind = if sx < 0 then "armL" else "armR", speed = 2.4, amp = 0.28 }
+		add(BALL, V(2.7, 2.5, 2.7), V(sx * 2.4, 1.9, 0), fur, SNOW)
+		add(BALL, V(1.9, 3.8, 1.9), rot(0, 0, sx * 18, V(sx * 3.4, -0.1, -0.3)), fur, SNOW, { anim = yArm })
+		add(BALL, V(2.5, 2.3, 2.5), V(sx * 3.9, -2.3, -0.6), shade, SNOW, { anim = yArm })
+		add(BLOCK, V(2.7, 1, 2.7), V(sx * 3.9, -1.5, -0.6), ice, ICE, { Transparency = 0.2, anim = yArm })
 		for k = -1, 1 do
 			add(BLOCK, V(0.35, 0.9, 0.35), rot(-25, 0, 0, V(sx * 3.9 + k * 0.7, -1.0, -1.7)), ice, GLASS, { Transparency = 0.2 })
 		end
@@ -580,9 +613,9 @@ end
 -- 스핑크스 골렘 (사막 보스): 네메스 두건, 황금 날개, 빛나는 균열, 떠 있는 바위
 Kinds.sphinx = function(add)
 	local stone, dark = C3(214, 182, 124), C3(160, 130, 85)
-	add(BLOCK, V(5, 3.6, 9), V(0, 0, 1.2), stone)
-	add(BALL, V(5.2, 4, 4), V(0, 0.4, 4.4), stone)
-	add(BLOCK, V(4.2, 4.2, 2.6), V(0, 1.6, -2.6), stone)
+	add(BLOCK, V(5, 3.6, 9), V(0, 0, 1.2), stone, SANDSTONE)
+	add(BALL, V(5.2, 4, 4), V(0, 0.4, 4.4), stone, SANDSTONE)
+	add(BLOCK, V(4.2, 4.2, 2.6), V(0, 1.6, -2.6), stone, SANDSTONE)
 	for _, sx in { -1, 1 } do
 		add(BLOCK, V(1.6, 3, 1.6), V(sx * 1.8, -1.6, -2.8), stone)
 		add(BLOCK, V(1.8, 1, 3), V(sx * 1.8, -2.8, -3.8), dark)
@@ -596,12 +629,12 @@ Kinds.sphinx = function(add)
 		end
 		-- 황금 날개 (깃털 5장)
 		for i = 0, 4 do
-			add(BLOCK, V(0.35, 4.4 - i * 0.4, 1.2), rot(-15 - i * 8, 0, sx * -(18 + i * 13), V(sx * (2.9 + i * 0.55), 2.6 + i * 0.5, 0.4 + i * 0.75)), if i % 2 == 0 then GOLD else LAPIS, if i % 2 == 0 then METAL else nil)
+			add(BLOCK, V(0.35, 4.4 - i * 0.4, 1.2), rot(-15 - i * 8, 0, sx * -(18 + i * 13), V(sx * (2.9 + i * 0.55), 2.6 + i * 0.5, 0.4 + i * 0.75)), if i % 2 == 0 then GOLD else LAPIS, if i % 2 == 0 then METAL else nil, { anim = { kind = if sx < 0 then "wingL" else "wingR", speed = 2.6, amp = 0.24, phase = i * 0.22 } })
 		end
 		add(BALL, V(0.6, 0.5, 0.4), V(sx * 0.65, 4.2, -4.55), C3(80, 255, 255), NEON)
-		local rock = add(BALL, V(1.4, 1.2, 1.4), V(sx * 4.8, 4.8, -2.4), dark, Enum.Material.Slate)
+		local rock = add(BALL, V(1.4, 1.2, 1.4), V(sx * 4.8, 4.8, -2.4), dark, Enum.Material.Slate, { anim = { kind = "float", speed = 2.2, amp = 1.0, phase = sx } })
 		local _ = rock
-		add(BALL, V(1, 0.9, 1), V(sx * 5.2, 2.2, 2.6), dark, Enum.Material.Slate)
+		add(BALL, V(1, 0.9, 1), V(sx * 5.2, 2.2, 2.6), dark, Enum.Material.Slate, { anim = { kind = "float", speed = 2.6, amp = 0.9, phase = sx + 2 } })
 	end
 	add(BLOCK, V(3, 3.2, 2.6), V(0, 3.9, -3.3), stone)
 	for i = 0, 3 do
@@ -644,16 +677,17 @@ Kinds.giantocto = function(add)
 			add(BALL, V(0.3, 0.3, 0.3), V(math.cos(a) * 1.15, 3.5, 0.5 + math.sin(a) * 1.15), C3(80, 220, 255), NEON)
 		end
 	end
-	-- 촉수: 바깥으로 뻗다가 끝이 위로 말림
+	-- 촉수: 바깥으로 뻗다가 끝이 위로 말림 (6마디 물결 애니메이션)
 	for i = 0, 7 do
 		local a = i / 8 * math.pi * 2 + 0.2
 		for j = 1, 6 do
 			local r = 1.0 + j * 0.62
 			local y = -1.2 - math.sin(j / 6 * math.pi) * 1.2 + (if j >= 5 then (j - 4) * 0.6 else 0)
 			local sz = 1.05 - j * 0.12
-			add(BALL, V(sz, sz, sz), V(math.cos(a) * r, y, math.sin(a) * r), color)
+			local tAnim = { kind = "tentacle", speed = 3.2, amp = 0.13 * j, phase = a + j * 0.55 }
+			add(BALL, V(sz, sz, sz), V(math.cos(a) * r, y, math.sin(a) * r), color, nil, { anim = tAnim })
 			if j % 2 == 0 then
-				add(BALL, V(sz, sz, sz) * 0.4, V(math.cos(a) * r, y - sz * 0.45, math.sin(a) * r), light)
+				add(BALL, V(sz, sz, sz) * 0.4, V(math.cos(a) * r, y - sz * 0.45, math.sin(a) * r), light, nil, { anim = tAnim })
 			end
 		end
 	end
@@ -695,8 +729,9 @@ Kinds.dragon = function(add)
 		end
 		-- 날개 뼈대 3마디 + 막
 		for k = 0, 2 do
-			add(BLOCK, V(4.2 - k * 0.8, 0.3, 0.3), rot(0, sx * (10 + k * 25), sx * -(15 + k * 10), V(sx * (2.4 + k * 0.6), 1.8 + k * 0.4, 0.6 + k * 1.2)), c, METAL)
-			add(BLOCK, V(4 - k * 0.6, 0.12, 2), rot(0, sx * (10 + k * 25), sx * -(15 + k * 10), V(sx * (2.6 + k * 0.6), 1.6 + k * 0.4, 1.4 + k * 1.2)), glow, NEON, { Transparency = 0.45 })
+			local wAnim = { kind = if sx < 0 then "wingL" else "wingR", speed = 3.8, amp = 0.32 + k * 0.06, phase = k * 0.3 }
+			add(BLOCK, V(4.2 - k * 0.8, 0.3, 0.3), rot(0, sx * (10 + k * 25), sx * -(15 + k * 10), V(sx * (2.4 + k * 0.6), 1.8 + k * 0.4, 0.6 + k * 1.2)), c, METAL, { anim = wAnim })
+			add(BLOCK, V(4 - k * 0.6, 0.12, 2), rot(0, sx * (10 + k * 25), sx * -(15 + k * 10), V(sx * (2.6 + k * 0.6), 1.6 + k * 0.4, 1.4 + k * 1.2)), glow, NEON, { Transparency = 0.45, anim = wAnim })
 		end
 	end
 	add(WEDGE, V(0.2, 2, 2), rot(0, 0, 0, V(math.sin(6 * 0.8) * 1.4, -3.5, 11)), cyan, NEON)
@@ -746,14 +781,14 @@ Kinds.ghostcaptain = function(add)
 	add(BLOCK, V(1.8, 2.8, 0.4), V(0, 0.2, 0.75), coat)
 	add(BLOCK, V(0.6, 0.6, 0.1), V(0, 4.0, -1.0), WHITE)
 	add(BLOCK, V(0.15, 1.6, 0.6), rot(0, 0, -30, V(1.0, 4.5, 0.3)), C3(200, 30, 30))
-	-- 유령 꼬리 (아래로 갈수록 투명)
+	-- 유령 꼬리 (아래로 갈수록 투명 + 물결)
 	for i = 0, 4 do
-		add(BALL, V(1.6 - i * 0.25, 1, 1.6 - i * 0.25), V(math.sin(i) * 0.3, -1.6 - i * 0.7, 0.2 + i * 0.2), ghost, Enum.Material.ForceField, { Transparency = 0.2 + i * 0.12 })
+		add(BALL, V(1.6 - i * 0.25, 1, 1.6 - i * 0.25), V(math.sin(i) * 0.3, -1.6 - i * 0.7, 0.2 + i * 0.2), ghost, Enum.Material.ForceField, { Transparency = 0.2 + i * 0.12, anim = { kind = "snake", speed = 3.2, amp = 0.22 * (i + 1), phase = i * 0.6 } })
 	end
-	local blade = add(BLOCK, V(0.15, 3, 0.4), rot(-20, 0, 15, V(-1.3, 1.0, -0.9)), ghost, NEON)
+	local blade = add(BLOCK, V(0.15, 3, 0.4), rot(-20, 0, 15, V(-1.3, 1.0, -0.9)), ghost, NEON, { anim = { kind = "armL", speed = 2.8, amp = 0.3 } })
 	glowLight(blade, ghost, 22, 2)
 	add(BLOCK, V(0.6, 0.2, 0.6), V(-1.2, -0.4, -0.6), GOLD, METAL)
-	local lantern = add(BALL, V(0.7, 0.9, 0.7), V(-1.6, -1.2, -0.3), ghost, NEON, { Transparency = 0.2 })
+	local lantern = add(BALL, V(0.7, 0.9, 0.7), V(-1.6, -1.2, -0.3), ghost, NEON, { Transparency = 0.2, anim = { kind = "float", speed = 3.4, amp = 0.35 } })
 	fire(lantern, 0.8, 10, ghost, C3(40, 200, 140))
 	aura(blade, ghost, 10, 0.8)
 	return m
@@ -904,9 +939,10 @@ function Kinds.clown(add)
 		add(BALL, V(0.7, 1.4, 0.7), V(sx * 0.5, -1.7, 0), suitB)
 		add(BALL, V(0.8, 0.5, 1.6), V(sx * 0.55, -2.4, -0.4), C3(230, 20, 30)) -- 큰 신발
 	end
-	-- 풍선 (왼손)
-	add(BLOCK, V(0.05, 3, 0.05), V(-1.5, 0.9, 0), WHITE)
-	local balloon = add(BALL, V(1.2, 1.4, 1.2), V(-1.5, 3.1, 0), C3(230, 20, 30), Enum.Material.Glass, { Transparency = 0.1 })
+	-- 풍선 (왼손, 두둥실 흔들림)
+	local balAnim = { kind = "balloon", speed = 2.8, amp = 0.25 }
+	add(BLOCK, V(0.05, 3, 0.05), V(-1.5, 0.9, 0), WHITE, nil, { anim = balAnim })
+	local balloon = add(BALL, V(1.2, 1.4, 1.2), V(-1.5, 3.1, 0), C3(230, 20, 30), Enum.Material.Glass, { Transparency = 0.1, anim = balAnim })
 	glowLight(balloon, C3(255, 80, 80), 8, 1)
 	return V(1.5, 0.3, -0.8)
 end
@@ -997,15 +1033,17 @@ function Kinds.jester(add)
 	end
 	-- 가짜 손 (큰 흰 장갑)
 	for _, sx in { -1, 1 } do
-		add(CYL, V(3, 0.5, 0.5), rot(0, 0, sx * -30, V(sx * 3.2, 1, -0.5)), C3(170, 170, 180), METAL)
-		add(BALL, V(1.6, 1.8, 1.4), V(sx * 4.4, 2, -0.8), WHITE)
+		local jArm = { kind = if sx < 0 then "armL" else "armR", speed = 3.2, amp = 0.35 }
+		add(CYL, V(3, 0.5, 0.5), rot(0, 0, sx * -30, V(sx * 3.2, 1, -0.5)), C3(170, 170, 180), METAL, { anim = jArm })
+		add(BALL, V(1.6, 1.8, 1.4), V(sx * 4.4, 2, -0.8), WHITE, nil, { anim = jArm })
 	end
 	-- 풍선 다발
 	local cols = { C3(255, 60, 80), C3(80, 200, 255), C3(255, 220, 60), C3(150, 255, 120), C3(200, 100, 255) }
 	for i = 1, 5 do
 		local a = (i - 3) * 0.45
-		add(BLOCK, V(0.05, 4, 0.05), rot(0, 0, math.deg(a), V(-4.4 + math.sin(a) * 2, 4, -0.8)), WHITE)
-		add(BALL, V(1.3, 1.5, 1.3), V(-4.4 + math.sin(a) * 4, 6 + math.cos(a) * 0.5, -0.8), cols[i], Enum.Material.Glass, { Transparency = 0.1 })
+		local bAnim = { kind = "balloon", speed = 2.6, amp = 0.3, phase = i * 0.7 }
+		add(BLOCK, V(0.05, 4, 0.05), rot(0, 0, math.deg(a), V(-4.4 + math.sin(a) * 2, 4, -0.8)), WHITE, nil, { anim = bAnim })
+		add(BALL, V(1.3, 1.5, 1.3), V(-4.4 + math.sin(a) * 4, 6 + math.cos(a) * 0.5, -0.8), cols[i], Enum.Material.Glass, { Transparency = 0.1, anim = bAnim })
 	end
 	local core = add(BALL, V(1, 1, 1), V(0, 3.6, 2.2), C3(255, 60, 200), NEON)
 	aura(core, C3(255, 120, 220), 14, 1.4)
@@ -1060,7 +1098,43 @@ function MonsterModels.build(kind: string, cf: CFrame, scale: number, name: stri
 		roar.Volume = 1.2
 		roar.Parent = root
 	end
+	-- 몬스터별 은은한 상시 오라/환경 파티클 (생동감 강화)
+	local AMBIENT_COLOR = {
+		anubis = C3(90, 220, 255), pharaoh = C3(245, 200, 95), scorpion = C3(230, 190, 90), sphinx = C3(90, 240, 255),
+		yeti = C3(210, 240, 255), bigyeti = C3(170, 230, 255),
+		octopus = C3(210, 120, 200), giantocto = C3(140, 220, 255), eel = C3(255, 240, 70),
+		lizard = C3(120, 235, 80), lizardking = C3(100, 255, 120),
+		drone = C3(0, 255, 240), dragon = C3(210, 80, 255),
+		imp = C3(255, 120, 30), satan = C3(255, 90, 25), hellbeast = C3(255, 100, 20), cerberus = C3(255, 110, 20),
+		robot = C3(255, 210, 60), titan = C3(100, 220, 255),
+		skeleton = C3(180, 230, 210), ghostcaptain = C3(120, 255, 210),
+		alien = C3(140, 255, 140), mothership = C3(120, 210, 255),
+		gummy = C3(255, 160, 220), jellyking = C3(255, 130, 210),
+		clown = C3(255, 90, 150), bunny = C3(255, 70, 90), jester = C3(220, 90, 255),
+	}
+	local ambCol = AMBIENT_COLOR[kind] or C3(255, 220, 140)
+	local amb = Instance.new("ParticleEmitter")
+	amb.Name = "AmbientAura"
+	amb.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	amb.Color = ColorSequence.new(Color3.new(1, 1, 1), ambCol)
+	amb.LightEmission = 0.85
+	amb.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * scale), NumberSequenceKeypoint.new(0.5, 0.65 * scale), NumberSequenceKeypoint.new(1, 0) })
+	amb.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.3, 0.25), NumberSequenceKeypoint.new(1, 1) })
+	amb.Lifetime = NumberRange.new(1.0, 1.8)
+	amb.Speed = NumberRange.new(1.2 * scale, 2.8 * scale)
+	amb.SpreadAngle = Vector2.new(180, 180)
+	amb.Acceleration = Vector3.new(0, 2.5, 0)
+	amb.Rate = if boss then 14 else 6
+	amb.Parent = root
+	local chargeLight = Instance.new("PointLight")
+	chargeLight.Name = "ChargeLight"
+	chargeLight.Color = ambCol
+	chargeLight.Range = 14 * scale
+	chargeLight.Brightness = 0
+	chargeLight.Parent = muzzle
+
 	model:SetAttribute("Kind", kind)
+	model:SetAttribute("AccentColor", ambCol)
 	return model, root, muzzle
 end
 

@@ -146,11 +146,18 @@ local MOTION = {
 	end,
 }
 
--- 모션 재생 (Heartbeat 에서 base * idle * action 으로 갱신)
+-- 모션 재생 (Heartbeat 에서 base * idle * action 으로 갱신 + 클라이언트 공격 전조 알림)
 local animated = {}
-local function playMotion(src, name: string, dur: number)
+local function playMotion(src, name: string, dur: number, color: Color3?)
 	if src and MOTION[name] then
 		src.action = { fn = MOTION[name], t0 = os.clock(), dur = dur }
+		if src.model then
+			src.model:SetAttribute("AttackDur", math.min(dur, 0.85))
+			if color then
+				src.model:SetAttribute("AttackColor", color)
+			end
+			src.model:SetAttribute("AttackAt", workspace:GetServerTimeNow())
+		end
 	end
 end
 
@@ -243,9 +250,33 @@ local function hitArea(center: Vector3, radius: number, effect: string, text: st
 end
 
 local function ring(at: Vector3, color: Color3, size: number)
-	local p = newFx({ Shape = Enum.PartType.Cylinder, Size = V(0.3, 4, 4), CFrame = CFrame.new(at) * CFrame.Angles(0, 0, math.pi / 2), Color = color, Material = Enum.Material.Neon, Transparency = 0.3 })
-	TweenService:Create(p, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = V(0.3, size, size), Transparency = 1 }):Play()
+	local p = newFx({ Shape = Enum.PartType.Cylinder, Size = V(0.3, 4, 4), CFrame = CFrame.new(at) * CFrame.Angles(0, 0, math.pi / 2), Color = color, Material = Enum.Material.Neon, Transparency = 0.25 })
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Range = math.clamp(size * 0.8, 12, 40)
+	l.Brightness = 2.2
+	l.Parent = p
+	TweenService:Create(l, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Brightness = 0 }):Play()
+	TweenService:Create(p, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = V(0.12, size, size), Transparency = 1 }):Play()
 	Debris:AddItem(p, 0.6)
+end
+
+local function impactSparks(at: Vector3, color: Color3, count: number, size: number?, speed: number?)
+	local p = newFx({ Size = V(0.5, 0.5, 0.5), CFrame = CFrame.new(at), Transparency = 1 })
+	local pe = Instance.new("ParticleEmitter")
+	pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	pe.Color = ColorSequence.new(Color3.new(1, 1, 1), color)
+	pe.LightEmission = 1
+	pe.Size = NumberSequence.new(size or 1.4, 0)
+	pe.Transparency = NumberSequence.new(0.1, 1)
+	pe.Lifetime = NumberRange.new(0.35, 0.75)
+	pe.Speed = NumberRange.new((speed or 16) * 0.5, speed or 16)
+	pe.SpreadAngle = Vector2.new(180, 65)
+	pe.Acceleration = V(0, -28, 0)
+	pe.Rate = 0
+	pe.Parent = p
+	pe:Emit(count)
+	Debris:AddItem(p, 1.0)
 end
 
 local function predict(r: Runner, t: number): Vector3
@@ -270,17 +301,23 @@ local function projectile(muzzle: Attachment, sound: Sound?, target: Runner, sty
 	end
 	local size = style.size * mult
 	local ball = newFx({ Name = "Shot", Shape = Enum.PartType.Ball, Size = Vector3.one * size, Color = style.color, Material = if style.neon then Enum.Material.Neon else Enum.Material.SmoothPlastic, CFrame = CFrame.new(from) })
+	local light = Instance.new("PointLight")
+	light.Color = style.color
+	light.Range = 14 * mult
+	light.Brightness = if style.neon then 2.4 else 1.2
+	light.Parent = ball
 	local a0 = Instance.new("Attachment")
-	a0.Position = V(0, size * 0.3, 0)
+	a0.Position = V(0, size * 0.35, 0)
 	a0.Parent = ball
 	local a1 = Instance.new("Attachment")
-	a1.Position = V(0, -size * 0.3, 0)
+	a1.Position = V(0, -size * 0.35, 0)
 	a1.Parent = ball
 	local trail = Instance.new("Trail")
 	trail.Attachment0, trail.Attachment1 = a0, a1
-	trail.Color = ColorSequence.new(style.color)
-	trail.Lifetime = 0.25
-	trail.Transparency = NumberSequence.new(0.2, 1)
+	trail.Color = ColorSequence.new(Color3.new(1, 1, 1), style.color)
+	trail.LightEmission = if style.neon then 1 else 0.4
+	trail.Lifetime = 0.3
+	trail.Transparency = NumberSequence.new(0.15, 1)
 	trail.Parent = ball
 	task.spawn(function()
 		local start = os.clock()
@@ -292,7 +329,7 @@ local function projectile(muzzle: Attachment, sound: Sound?, target: Runner, sty
 				break
 			end
 			pos = from:Lerp(to, t) + V(0, style.arc * mult * 4 * t * (1 - t), 0)
-			ball.CFrame = CFrame.new(pos)
+			ball.CFrame = CFrame.new(pos) * CFrame.Angles(t * 10, t * 7, 0)
 			RunService.Heartbeat:Wait()
 		end
 		ball:Destroy()
@@ -301,6 +338,8 @@ local function projectile(muzzle: Attachment, sound: Sound?, target: Runner, sty
 		local puddle = newFx({ Name = "Splat", Shape = Enum.PartType.Cylinder, Size = V(0.15, radius * 1.5, radius * 1.5), CFrame = CFrame.new(fp + V(0, 0.08, 0)) * CFrame.Angles(0, 0, math.pi / 2), Color = style.color, Material = if style.neon then Enum.Material.Neon else Enum.Material.SmoothPlastic })
 		TweenService:Create(puddle, TweenInfo.new(2.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 0.8), { Transparency = 1 }):Play()
 		Debris:AddItem(puddle, 3.2)
+		ring(fp + V(0, 0.16, 0), style.color, radius * 2.1)
+		impactSparks(fp + V(0, 0.5, 0), style.color, math.floor(14 * mult), 1.1 * mult, 18)
 		local snd = Instance.new("Sound")
 		snd.SoundId = if style.effect == "knock" then Config.Sounds.Slam else Config.Sounds.InkSplat
 		snd.RollOffMaxDistance = 120
@@ -338,35 +377,54 @@ local function zap(muzzle: Attachment, sound: Sound?, target: Runner, style)
 	end)
 end
 
--- 지면 강타: 빨간 경고 원 1.1초 → 낙하물/번개/기둥
+-- 지면 강타: 빨간 경고 원 + 수축 타이밍 링 1.1초 → 낙하물/지그재그 번개/기둥 + 파편 폭발
 local function strike(at: Vector3, s)
 	local fp = floorAt(at + V(0, 2.5, 0))
-	local warn = newFx({ Shape = Enum.PartType.Cylinder, Size = V(0.2, s.radius * 2, s.radius * 2), CFrame = CFrame.new(fp + V(0, 0.15, 0)) * CFrame.Angles(0, 0, math.pi / 2), Color = C3(255, 50, 50), Material = Enum.Material.Neon, Transparency = 0.45 })
-	TweenService:Create(warn, TweenInfo.new(0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency = 0.8 }):Play()
+	local warn = newFx({ Shape = Enum.PartType.Cylinder, Size = V(0.16, s.radius * 2, s.radius * 2), CFrame = CFrame.new(fp + V(0, 0.14, 0)) * CFrame.Angles(0, 0, math.pi / 2), Color = C3(255, 50, 50), Material = Enum.Material.Neon, Transparency = 0.55 })
+	local inner = newFx({ Shape = Enum.PartType.Cylinder, Size = V(0.2, s.radius * 2, s.radius * 2), CFrame = CFrame.new(fp + V(0, 0.18, 0)) * CFrame.Angles(0, 0, math.pi / 2), Color = s.color, Material = Enum.Material.Neon, Transparency = 0.25 })
+	TweenService:Create(warn, TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency = 0.82 }):Play()
+	TweenService:Create(inner, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = V(0.2, 1.2, 1.2), Transparency = 0.05 }):Play()
 	local obj
 	if s.fall then
-		obj = newFx({ Shape = Enum.PartType.Ball, Size = Vector3.one * s.radius * 0.9, CFrame = CFrame.new(fp + V(0, 70, 0)), Color = s.color, Material = if s.fire then Enum.Material.Neon else Enum.Material.Slate })
-		if s.fire then
-			local pe = Instance.new("ParticleEmitter")
-			pe.Texture = "rbxasset://textures/particles/fire_main.dds"
-			pe.Size = NumberSequence.new(4, 1)
-			pe.Rate = 40
-			pe.Speed = NumberRange.new(2, 4)
-			pe.Parent = obj
-		end
-		task.delay(0.75, function()
-			TweenService:Create(obj, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = CFrame.new(fp + V(0, s.radius * 0.4, 0)) }):Play()
+		obj = newFx({ Shape = Enum.PartType.Ball, Size = Vector3.one * s.radius * 0.9, CFrame = CFrame.new(fp + V(0, 72, 0)), Color = s.color, Material = if s.fire then Enum.Material.Neon else Enum.Material.Slate })
+		local ol = Instance.new("PointLight")
+		ol.Color = s.color
+		ol.Range = 28
+		ol.Brightness = 2.5
+		ol.Parent = obj
+		local pe = Instance.new("ParticleEmitter")
+		pe.Texture = if s.fire then "rbxasset://textures/particles/fire_main.dds" else "rbxasset://textures/particles/smoke_main.dds"
+		pe.Color = ColorSequence.new(Color3.new(1, 1, 1), s.color)
+		pe.LightEmission = if s.fire then 1 else 0.4
+		pe.Size = NumberSequence.new(s.radius * 0.45, 0.4)
+		pe.Rate = 45
+		pe.Speed = NumberRange.new(2, 6)
+		pe.Lifetime = NumberRange.new(0.3, 0.55)
+		pe.Parent = obj
+		task.delay(0.72, function()
+			TweenService:Create(obj, TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = CFrame.new(fp + V(0, s.radius * 0.4, 0)) * CFrame.Angles(2.4, 1.6, 0.8) }):Play()
 		end)
 	end
 	task.delay(1.1, function()
 		warn:Destroy()
+		inner:Destroy()
 		if obj then
-			TweenService:Create(obj, TweenInfo.new(0.4), { Transparency = 1, Size = obj.Size * 1.4 }):Play()
-			Debris:AddItem(obj, 0.45)
+			TweenService:Create(obj, TweenInfo.new(0.35), { Transparency = 1, Size = obj.Size * 1.45 }):Play()
+			Debris:AddItem(obj, 0.4)
 		elseif s.bolt then
-			local b = newFx({ Size = V(1.4, 80, 1.4), CFrame = CFrame.new(fp + V(0, 40, 0)), Color = s.color, Material = Enum.Material.Neon })
-			TweenService:Create(b, TweenInfo.new(0.35), { Transparency = 1 }):Play()
-			Debris:AddItem(b, 0.4)
+			-- 지그재그 다단 낙뢰 번개
+			local top = fp + V(0, 82, 0)
+			local pts = { top }
+			for i = 1, 6 do
+				table.insert(pts, top:Lerp(fp, i / 7) + V(math.random(-4, 4), 0, math.random(-4, 4)))
+			end
+			table.insert(pts, fp)
+			for i = 1, #pts - 1 do
+				local a, b = pts[i], pts[i + 1]
+				local seg = newFx({ Size = V(1.1, 1.1, (b - a).Magnitude + 0.5), CFrame = CFrame.lookAt((a + b) / 2, b), Color = s.color, Material = Enum.Material.Neon })
+				TweenService:Create(seg, TweenInfo.new(0.35), { Transparency = 1 }):Play()
+				Debris:AddItem(seg, 0.4)
+			end
 		else
 			local col = newFx({ Shape = Enum.PartType.Cylinder, Size = V(1, s.radius * 1.6, s.radius * 1.6), CFrame = CFrame.new(fp) * CFrame.Angles(0, 0, math.pi / 2), Color = s.color, Material = if s.fire then Enum.Material.Neon else Enum.Material.Sand })
 			if s.fire then
@@ -383,11 +441,12 @@ local function strike(at: Vector3, s)
 			TweenService:Create(col, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 0.4), { Transparency = 1 }):Play()
 			Debris:AddItem(col, 1)
 		end
-		ring(fp + V(0, 0.2, 0), s.color, s.radius * 2.6)
+		ring(fp + V(0, 0.2, 0), s.color, s.radius * 2.8)
+		impactSparks(fp + V(0, 0.8, 0), s.color, 26, 1.5, 22)
 		local snd = Instance.new("Sound")
 		snd.SoundId = Config.Sounds.Slam
 		snd.RollOffMaxDistance = 200
-		snd.Parent = warn.Parent and effects or effects
+		snd.Parent = effects
 		snd:Play()
 		Debris:AddItem(snd, 3)
 		hitArea(fp, s.radius, s.effect, s.text, s.dur)
@@ -418,11 +477,26 @@ end
 
 local function sweep(dStart: number, color: Color3, length: number?)
 	local _, _, w = layout.sample(dStart)
-	local wave = newFx({ Name = "Wave", Size = V(w + 4, 2.2, 2), Color = color, Material = Enum.Material.Neon, Transparency = 0.15 })
+	local wave = newFx({ Name = "Wave", Size = V(w + 4, 2.4, 2.2), Color = color, Material = Enum.Material.Neon, Transparency = 0.15 })
+	local crest = Instance.new("ParticleEmitter")
+	crest.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	crest.Color = ColorSequence.new(Color3.new(1, 1, 1), color)
+	crest.LightEmission = 1
+	crest.Size = NumberSequence.new(1.5, 0)
+	crest.Lifetime = NumberRange.new(0.3, 0.55)
+	crest.Speed = NumberRange.new(5, 12)
+	crest.SpreadAngle = Vector2.new(40, 40)
+	crest.Rate = 45
+	crest.Parent = wave
+	local wl = Instance.new("PointLight")
+	wl.Color = color
+	wl.Range = 28
+	wl.Brightness = 2
+	wl.Parent = wave
 	travel(wave, dStart, dStart - (length or 120), 32, function(p, d)
 		local lat, h, ww = layout.sample(d)
-		p.Size = V(ww + 4, 2.2, 2)
-		p.CFrame = Config.trackCFrame(d, lat, h + 1.1)
+		p.Size = V(ww + 4, 2.4, 2.2)
+		p.CFrame = Config.trackCFrame(d, lat, h + 1.2)
 	end)
 end
 
@@ -544,12 +618,35 @@ local function efield(dAt: number, color: Color3?, active_: number?)
 		table.insert(f.parts, p)
 		return p
 	end
-	-- 양쪽 전극 기둥 + 빈틈 표시(초록)
+	-- 양쪽 전극 기둥 + 빈틈 표시(초록) + 상단 번개 아크 빔
+	local orbs = {}
 	for _, s in { -1, 1 } do
 		local pole = newFx({ Name = "EPylon", Size = V(1.4, 11, 1.4), CFrame = Config.trackCFrame(dAt, lat + s * (w / 2 + 0.8), h + 5.5), Color = C3(60, 60, 70), Material = Enum.Material.Metal })
 		table.insert(f.parts, pole)
-		local orb = newFx({ Name = "EOrb", Shape = Enum.PartType.Ball, Size = Vector3.one * 2, CFrame = Config.trackCFrame(dAt, lat + s * (w / 2 + 0.8), h + 11.5), Color = color, Material = Enum.Material.Neon })
+		local orb = newFx({ Name = "EOrb", Shape = Enum.PartType.Ball, Size = Vector3.one * 2.2, CFrame = Config.trackCFrame(dAt, lat + s * (w / 2 + 0.8), h + 11.5), Color = color, Material = Enum.Material.Neon })
+		local ol = Instance.new("PointLight")
+		ol.Color = color
+		ol.Range = 22
+		ol.Brightness = 2
+		ol.Parent = orb
 		table.insert(f.parts, orb)
+		table.insert(orbs, orb)
+	end
+	if #orbs == 2 then
+		local a0 = Instance.new("Attachment")
+		a0.Parent = orbs[1]
+		local a1 = Instance.new("Attachment")
+		a1.Parent = orbs[2]
+		local beam = Instance.new("Beam")
+		beam.Attachment0, beam.Attachment1 = a0, a1
+		beam.Color = ColorSequence.new(Color3.new(1, 1, 1), color)
+		beam.LightEmission = 1
+		beam.Width0 = 0.9
+		beam.Width1 = 0.9
+		beam.CurveSize0 = 3
+		beam.CurveSize1 = -3
+		beam.FaceCamera = true
+		beam.Parent = orbs[1]
 	end
 	local gapMark = newFx({ Name = "EGap", Size = V(gapW, 0.2, 4), CFrame = Config.trackCFrame(dAt, gapLat, h + 0.14), Color = C3(80, 255, 120), Material = Enum.Material.Neon, Transparency = 0.2 })
 	table.insert(f.parts, gapMark)
@@ -691,7 +788,13 @@ local function roar(src, center: Vector3)
 	if src.roar then
 		src.roar:Play()
 	end
-	ring(center, C3(255, 255, 255), 90)
+	local col = (src.model and src.model:GetAttribute("AccentColor")) or C3(255, 240, 200)
+	for i = 0, 2 do
+		task.delay(i * 0.12, function()
+			ring(center, if i == 0 then C3(255, 255, 255) else col, 70 + i * 24)
+		end)
+	end
+	impactSparks(center, col, 35, 2.2, 28)
 	for _, r in ctx.runners() do
 		if (r.hrp.Position - center).Magnitude < 170 then
 			ctx.effect:FireClient(r.player, "shake", 1.4)
@@ -909,9 +1012,10 @@ local function minionAttack(m, target: Runner, def)
 	end
 end
 
--- 현재 자세 = 둥실 + 공격 모션
+-- 현재 자세 = 둥실 + 부드러운 시선 추적(±32°) + 공격 모션
 local function poseOffset(e, now: number): CFrame
-	local cf = CFrame.new(0, math.sin(now * 2 * math.pi / e.period + e.phase) * e.bobH, 0)
+	local yaw = e.lookYaw or 0
+	local cf = CFrame.new(0, math.sin(now * 2 * math.pi / e.period + e.phase) * e.bobH, 0) * CFrame.Angles(0, yaw, 0)
 	local act = e.action
 	if act then
 		local a = (now - act.t0) / act.dur
@@ -924,10 +1028,32 @@ local function poseOffset(e, now: number): CFrame
 	return cf
 end
 
-RunService.Heartbeat:Connect(function()
+RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
+	local runners = if active and ctx then ctx.runners() else nil
 	for _, e in animated do
 		if e.root.Parent then
+			-- 다가오는 가장 가까운 주자 쪽으로 자연스럽게 고개/몸을 살짝 돌림
+			local targetYaw = 0
+			if runners and #runners > 0 then
+				local bestDist, bestPos = 140, nil
+				local basePos = e.base.Position
+				for _, r in runners do
+					if r.hrp.Parent then
+						local dist = (r.hrp.Position - basePos).Magnitude
+						if dist < bestDist then
+							bestDist, bestPos = dist, r.hrp.Position
+						end
+					end
+				end
+				if bestPos then
+					local loc = e.base:PointToObjectSpace(bestPos)
+					if loc.Z < -1 then
+						targetYaw = math.clamp(math.atan2(-loc.X, -loc.Z), -0.58, 0.58)
+					end
+				end
+			end
+			e.lookYaw = (e.lookYaw or 0) + (targetYaw - (e.lookYaw or 0)) * (1 - math.exp(-dt * 4.5))
 			e.root.CFrame = e.base * poseOffset(e, now)
 		end
 	end

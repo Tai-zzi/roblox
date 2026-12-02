@@ -109,10 +109,17 @@ function M.start(ctx)
 	end
 
 	local function action(_, inputState)
+		if not ctx.enabled() then
+			if held then
+				held = false
+				if not sliding and crouched and not blocked() then stand() end
+			end
+			return Enum.ContextActionResult.Pass
+		end
 		if inputState == Enum.UserInputState.Begin then
 			if held then return Enum.ContextActionResult.Sink end
 			held = true
-			if not ctx.enabled() or humanoid.Health <= 0 or humanoid.FloorMaterial == Enum.Material.Air or state.dashing then
+			if humanoid.Health <= 0 or humanoid.FloorMaterial == Enum.Material.Air or state.dashing then
 				return Enum.ContextActionResult.Sink
 			end
 			local velocity = root.AssemblyLinearVelocity

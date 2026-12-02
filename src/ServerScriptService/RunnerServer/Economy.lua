@@ -702,30 +702,51 @@ local function billboard(parent: Instance, lines: { { string } }, offset: Vector
 	return bb
 end
 
--- 시뮬레이터 스타일 대형 런닝머신 (여러 명이 함께 달림). 등급마다 색/네온/반짝이
+-- [v7] 로블록스 헬스/시뮬레이터 스타일 리얼 런닝머신 (모터 후드 · 경사 프레임 · 핸드레일 · 디지털 LED 콘솔 · START/STOP 버튼 · 컵홀더 · 흐르는 화살표 벨트)
 local function buildTreadmill(parent: Instance, it, x: number, z: number)
 	local m = Instance.new("Model")
 	m.Name = "Treadmill_" .. it.id
 	local col = it.color
-	local W, Lz = 22, 34
-	-- 받침 + 네온 테두리
-	zp(m, { Name = "Base", Size = V(W + 4, 1.4, Lz + 4), CFrame = CFrame.new(x, 0.7, z), Color = C3(35, 36, 46), Material = Enum.Material.Metal })
+	local darkMetal = C3(30, 32, 42)
+	local midMetal = C3(58, 62, 76)
+	local accentMat = if it.perStep >= 15 then Enum.Material.Metal else Enum.Material.SmoothPlastic
+	local W, Lz = 11, 22
+	local beltY = 1.35
+
+	-- 하단 안정 받침 프레임 + 은은한 등급 언더글로우
+	zp(m, { Name = "Base", Size = V(W + 3.2, 0.9, Lz + 4.5), CFrame = CFrame.new(x, 0.45, z - 0.6), Color = darkMetal, Material = Enum.Material.Metal })
 	for _, s in { -1, 1 } do
-		zp(m, { Name = "SideGlow", Size = V(0.6, 0.6, Lz + 4), CFrame = CFrame.new(x + s * (W / 2 + 1.7), 1.3, z), Color = col, Material = Enum.Material.Neon })
-		-- 옆 덮개
-		zp(m, { Name = "SideCover", Size = V(1.6, 1.2, Lz), CFrame = CFrame.new(x + s * (W / 2 + 0.8), 1.9, z), Color = col:Lerp(Color3.new(1, 1, 1), 0.15), Material = if it.perStep >= 15 then Enum.Material.Metal else Enum.Material.SmoothPlastic, Reflectance = if it.perStep >= 15 then 0.2 else 0 })
-		-- 손잡이 기둥 + 가로 손잡이
-		zp(m, { Name = "Upright", Size = V(1, 9, 1), CFrame = CFrame.new(x + s * (W / 2 + 0.8), 6, z - Lz / 2 + 2) * CFrame.Angles(math.rad(-12), 0, 0), Color = C3(60, 62, 75), Material = Enum.Material.Metal })
-		zp(m, { Name = "Handle", Size = V(0.7, 0.7, 10), CFrame = CFrame.new(x + s * (W / 2 + 0.8), 6.4, z - Lz / 2 + 7), Color = C3(220, 222, 230), Material = Enum.Material.Metal })
+		zp(m, { Name = "SideGlow", Size = V(0.35, 0.25, Lz + 3.2), CFrame = CFrame.new(x + s * (W / 2 + 1.45), 0.72, z - 0.4), Color = col, Material = Enum.Material.Neon, Transparency = 0.2 })
+		-- 미끄럼 방지 발판 사이드 레일
+		zp(m, { Name = "SideRail", Size = V(1.3, 0.55, Lz + 0.6), CFrame = CFrame.new(x + s * (W / 2 + 0.7), beltY + 0.15, z), Color = C3(46, 48, 58), Material = Enum.Material.DiamondPlate })
+		zp(m, { Name = "SideAccent", Size = V(0.35, 0.75, Lz + 1.0), CFrame = CFrame.new(x + s * (W / 2 + 1.4), beltY + 0.08, z), Color = col, Material = accentMat })
+		-- 경사진 전면 이중 기둥 (Upright)
+		local frontZ = z - Lz / 2 - 1.2
+		zp(m, { Name = "Upright", Size = V(0.85, 9.2, 1.1), CFrame = CFrame.new(x + s * (W / 2 + 0.9), 5.3, frontZ + 0.7) * CFrame.Angles(math.rad(-16), 0, 0), Color = midMetal, Material = Enum.Material.Metal })
+		zp(m, { Name = "UprightTrim", Size = V(0.2, 8.2, 0.35), CFrame = CFrame.new(x + s * (W / 2 + 1.35), 5.3, frontZ + 0.7) * CFrame.Angles(math.rad(-16), 0, 0), Color = col, Material = Enum.Material.Neon, Transparency = 0.3 })
+		-- 인체공학 곡선 사이드 손잡이 + 폼 그립 + 심박 센서
+		zp(m, { Name = "HandleArm", Size = V(0.6, 0.6, 8.6), CFrame = CFrame.new(x + s * (W / 2 + 0.85), 6.2, frontZ + 5.2) * CFrame.Angles(math.rad(-8), 0, 0), Color = C3(205, 210, 222), Material = Enum.Material.Metal })
+		zp(m, { Name = "GripPad", Size = V(0.75, 0.75, 4.2), CFrame = CFrame.new(x + s * (W / 2 + 0.85), 5.95, frontZ + 6.8) * CFrame.Angles(math.rad(-8), 0, 0), Color = C3(26, 26, 32), Material = Enum.Material.Rubber })
+		zp(m, { Name = "PulseSensor", Size = V(0.78, 0.78, 0.9), CFrame = CFrame.new(x + s * (W / 2 + 0.85), 6.42, frontZ + 3.6) * CFrame.Angles(math.rad(-8), 0, 0), Color = C3(235, 240, 250), Material = Enum.Material.Metal, Reflectance = 0.45 })
+		zp(m, { Name = "HandlePost", Size = V(0.55, 4.5, 0.55), CFrame = CFrame.new(x + s * (W / 2 + 0.85), 3.6, frontZ + 9.1), Color = midMetal, Material = Enum.Material.Metal })
 	end
-	-- 앞/뒤 롤러
+
+	-- 전면 모터 후드 커버 + 방열 슬릿 + 앞/뒤 롤러
+	local hoodZ = z - Lz / 2 - 1.4
+	zp(m, { Name = "MotorHood", Size = V(W + 2.4, 2.0, 3.2), CFrame = CFrame.new(x, 1.55, hoodZ), Color = col:Lerp(darkMetal, 0.45), Material = accentMat })
+	zp(m, { Name = "MotorCap", Size = V(W + 2.0, 0.35, 2.4), CFrame = CFrame.new(x, 2.6, hoodZ - 0.1), Color = darkMetal, Material = Enum.Material.Metal })
+	for k = -2, 2 do
+		zp(m, { Name = "Vent", Size = V(1.1, 0.12, 1.2), CFrame = CFrame.new(x + k * 2.0, 2.8, hoodZ), Color = C3(18, 20, 26), Material = Enum.Material.SmoothPlastic })
+	end
 	for _, e in { -1, 1 } do
-		zp(m, { Name = "Roller", Shape = Enum.PartType.Cylinder, Size = V(W, 1.8, 1.8), CFrame = CFrame.new(x, 1.3, z + e * (Lz / 2)), Color = C3(25, 25, 30), Material = Enum.Material.Metal })
+		zp(m, { Name = "Roller", Shape = Enum.PartType.Cylinder, Size = V(W, 1.3, 1.3), CFrame = CFrame.new(x, beltY - 0.25, z + e * (Lz / 2)), Color = C3(22, 22, 28), Material = Enum.Material.Metal })
 	end
-	-- 벨트 (컨베이어: +Z 로 움직임 → -Z 로 자동으로 달리면 제자리)
-	local belt = zp(m, { Name = "Belt", Size = V(W, 0.5, Lz), CFrame = CFrame.new(x, 1.65, z), Color = C3(28, 28, 34), Material = Enum.Material.Rubber })
+
+	-- 러닝 벨트 (컨베이어: +Z 로 흐름 → -Z 로 달리면 제자리)
+	local belt = zp(m, { Name = "Belt", Size = V(W, 0.45, Lz), CFrame = CFrame.new(x, beltY, z), Color = C3(24, 24, 30), Material = Enum.Material.Rubber })
 	belt.AssemblyLinearVelocity = V(0, 0, BELT_SPEED)
 	belt:SetAttribute("BeltSpeed", BELT_SPEED)
+	belt:SetAttribute("BeltLen", Lz)
 	belt:SetAttribute("TreadId", it.id)
 	belt:SetAttribute("PerStep", it.perStep)
 	belt:SetAttribute("Price", it.price)
@@ -736,45 +757,63 @@ local function buildTreadmill(parent: Instance, it, x: number, z: number)
 	tex.Texture = "rbxasset://textures/terrain/plastic.png"
 	tex.StudsPerTileU = W
 	tex.StudsPerTileV = 2
-	tex.Color3 = col:Lerp(C3(60, 60, 70), 0.75)
+	tex.Color3 = C3(42, 44, 54)
 	tex.Parent = belt
-	-- 벨트 위 줄무늬 화살표 느낌 (네온 가로줄)
+
+	-- 벨트 위 흐르는 V자 쉐브론(>>>) 속도 화살표 라인
+	local halfL = Lz / 2 - 1.5
 	for k = -2, 2 do
-		local stripe = zp(m, { Name = "BeltStripe", Size = V(W - 2, 0.05, 0.4), CFrame = CFrame.new(x, 1.93, z + k * 6), Color = col, Material = Enum.Material.Neon, Transparency = 0.5, CanCollide = false, CanQuery = false })
-		stripe:SetAttribute("StripeBase", z + k * 6)
-		CollectionService:AddTag(stripe, "RunnerTreadStripe")
+		local sz = z + k * 3.8
+		local stripe = zp(m, { Name = "BeltStripe", Size = V(W - 1.8, 0.04, 0.35), CFrame = CFrame.new(x, beltY + 0.25, sz), Color = col, Material = Enum.Material.Neon, Transparency = 0.45, CanCollide = false, CanQuery = false })
+		stripe:SetAttribute("StripeBase", sz)
 		stripe:SetAttribute("BeltZ", z)
+		stripe:SetAttribute("BeltHalf", halfL)
+		CollectionService:AddTag(stripe, "RunnerTreadStripe")
 	end
-	-- 콘솔 (앞쪽, 플레이어가 보는 방향)
-	local cz = z - Lz / 2 - 1.5
-	zp(m, { Name = "ConsolePost", Size = V(3, 8, 1.5), CFrame = CFrame.new(x, 4.5, cz), Color = C3(50, 52, 64), Material = Enum.Material.Metal })
-	local console = zp(m, { Name = "Console", Size = V(W + 2, 5, 1.2), CFrame = CFrame.new(x, 10, cz) * CFrame.Angles(math.rad(-20), 0, 0), Color = C3(30, 31, 40), Material = Enum.Material.Metal })
-	zp(m, { Name = "ConsoleGlow", Size = V(W + 2.4, 0.4, 1.4), CFrame = console.CFrame * CFrame.new(0, 2.6, 0), Color = col, Material = Enum.Material.Neon })
-	local screen = zp(m, { Name = "Screen", Size = V(W - 2, 3.8, 0.1), CFrame = console.CFrame * CFrame.new(0, 0, 0.65), Color = C3(15, 20, 30), Material = Enum.Material.Glass })
-	sign(screen, string.format("%s\n💰 +%d / 걸음", it.name, it.perStep), Enum.NormalId.Back, col, 26)
-	-- 위에 떠 있는 큰 표시판
-	local head = zp(m, { Name = "Header", Size = V(1, 1, 1), CFrame = CFrame.new(x, 18, cz), Transparency = 1, CanCollide = false, CanQuery = false })
+
+	-- 상단 디지털 피트니스 콘솔 대시보드 (기울어진 계기판 + 버튼 + 안전키 + 컵홀더)
+	local cz = z - Lz / 2 - 0.1
+	local consoleCf = CFrame.new(x, 9.6, cz) * CFrame.Angles(math.rad(-26), 0, 0)
+	local console = zp(m, { Name = "Console", Size = V(W + 3.0, 4.4, 1.3), CFrame = consoleCf, Color = darkMetal, Material = Enum.Material.Metal })
+	zp(m, { Name = "ConsoleTrim", Size = V(W + 3.2, 0.3, 1.45), CFrame = consoleCf * CFrame.new(0, 2.25, 0), Color = col, Material = Enum.Material.Neon, Transparency = 0.15 })
+	-- 중앙 디지털 LED 모니터
+	local screen = zp(m, { Name = "Screen", Size = V(W - 2.2, 2.4, 0.12), CFrame = consoleCf * CFrame.new(0, 0.65, 0.68), Color = C3(10, 16, 26), Material = Enum.Material.Glass })
+	sign(screen, string.format("%s\nSPEED %.0f km/h  ·  +%d 💰/걸음", it.name, BELT_SPEED * 1.1, it.perStep), Enum.NormalId.Back, col, 22)
+	-- 하단 조작 버튼 (START 초록 / STOP 빨강 / 속도 -,+ 파랑 / 빨간 안전키)
+	zp(m, { Name = "BtnStart", Size = V(1.6, 0.65, 0.22), CFrame = consoleCf * CFrame.new(-2.4, -1.25, 0.68), Color = C3(55, 220, 110), Material = Enum.Material.Neon })
+	zp(m, { Name = "BtnStop", Size = V(1.6, 0.65, 0.22), CFrame = consoleCf * CFrame.new(2.4, -1.25, 0.68), Color = C3(235, 65, 75), Material = Enum.Material.Neon })
+	zp(m, { Name = "SafetyKey", Size = V(0.7, 0.75, 0.28), CFrame = consoleCf * CFrame.new(0, -1.25, 0.72), Color = C3(255, 45, 55), Material = Enum.Material.SmoothPlastic })
+	for _, bx in { -0.95, 0.95 } do
+		zp(m, { Name = "BtnSpeed", Size = V(0.85, 0.55, 0.2), CFrame = consoleCf * CFrame.new(bx, -1.25, 0.68), Color = C3(80, 185, 255), Material = Enum.Material.Neon })
+	end
+	-- 좌우 컵홀더 포켓
+	for _, s in { -1, 1 } do
+		zp(m, { Name = "CupHolder", Shape = Enum.PartType.Cylinder, Size = V(0.9, 1.35, 1.35), CFrame = consoleCf * CFrame.new(s * (W / 2 + 0.55), -0.9, 0.45) * CFrame.Angles(0, 0, math.pi / 2), Color = C3(20, 22, 28), Material = Enum.Material.SmoothPlastic })
+	end
+
+	-- 상단 플로팅 등급 배너
+	local head = zp(m, { Name = "Header", Size = V(1, 1, 1), CFrame = CFrame.new(x, 15.2, cz), Transparency = 1, CanCollide = false, CanQuery = false })
 	billboard(head, {
-		{ string.format("+%d 💰", it.perStep), 0.5, "Reward" },
-		{ "걸음마다", 0.22, "Sub" },
-		{ if it.price > 0 then string.format("🔒 💰 %d", it.price) else "무료!", 0.28, "Price" },
-	}, V(0, 0, 0), UDim2.fromOffset(340, 170))
+		{ string.format("+%d 💰", it.perStep), 0.48, "Reward" },
+		{ it.name .. " · 걸음마다", 0.24, "Sub" },
+		{ if it.price > 0 then string.format("🔒 💰 %d", it.price) else "✅ 무료 이용", 0.28, "Price" },
+	}, V(0, 0, 0), UDim2.fromOffset(300, 145))
 	local rl = head.TreadBoard:FindFirstChild("Reward") :: TextLabel
 	rl.TextColor3 = col
-	-- 등급별 반짝이
 	if it.perStep >= 5 then
 		local a = Instance.new("Attachment")
 		a.Parent = head
-		emitter(a, "TreadSpark", { Texture = SPARKLE, Color = ColorSequence.new(col, Color3.new(1, 1, 1)), Size = NumberSequence.new(1.2, 0), Lifetime = NumberRange.new(0.8, 1.4), Speed = NumberRange.new(2, 5), SpreadAngle = Vector2.new(180, 180), Rate = if it.perStep >= 50 then 30 elseif it.perStep >= 15 then 16 else 6 })
+		emitter(a, "TreadSpark", { Texture = SPARKLE, Color = ColorSequence.new(col, Color3.new(1, 1, 1)), Size = NumberSequence.new(0.9, 0), Lifetime = NumberRange.new(0.8, 1.4), Speed = NumberRange.new(1.5, 4), SpreadAngle = Vector2.new(180, 180), Rate = if it.perStep >= 50 then 22 elseif it.perStep >= 15 then 12 else 5 })
 	end
 	local light = Instance.new("PointLight")
 	light.Color = col
-	light.Range = 26
-	light.Brightness = 1.2
+	light.Range = 20
+	light.Brightness = 0.75
 	light.Parent = console
-	-- 잠긴 머신: 앞에 구매 프롬프트 (클라이언트가 자기 화면에서 투명 벽으로 막음)
+
+	-- 잠긴 머신: 앞에 구매 프롬프트
 	if it.price > 0 then
-		local gate = zp(m, { Name = "Gate", Size = V(W + 4, 8, Lz + 4), CFrame = CFrame.new(x, 5.4, z), Transparency = 1, CanCollide = false, CanQuery = false })
+		local gate = zp(m, { Name = "Gate", Size = V(W + 3.4, 8, Lz + 3.4), CFrame = CFrame.new(x, 5.0, z), Transparency = 1, CanCollide = false, CanQuery = false })
 		gate:SetAttribute("TreadId", it.id)
 		CollectionService:AddTag(gate, "RunnerTreadGate")
 		local pp = Instance.new("ProximityPrompt")
@@ -783,10 +822,10 @@ local function buildTreadmill(parent: Instance, it, x: number, z: number)
 		pp.ObjectText = it.name .. string.format(" (+%d/걸음)", it.perStep)
 		pp.KeyboardKeyCode = Enum.KeyCode.E
 		pp.HoldDuration = 0.4
-		pp.MaxActivationDistance = 30
+		pp.MaxActivationDistance = 24
 		pp.RequiresLineOfSight = false
 		pp:SetAttribute("TreadId", it.id)
-		local anchor = zp(m, { Name = "BuyAnchor", Size = V(1, 1, 1), CFrame = CFrame.new(x, 4, z + Lz / 2 + 3), Transparency = 1, CanCollide = false, CanQuery = false })
+		local anchor = zp(m, { Name = "BuyAnchor", Size = V(1, 1, 1), CFrame = CFrame.new(x, 3.8, z + Lz / 2 + 2.6), Transparency = 1, CanCollide = false, CanQuery = false })
 		pp.Parent = anchor
 		pp.Triggered:Connect(function(p)
 			local ok, msg = shopAction(p, "buy", it.id)
@@ -795,8 +834,8 @@ local function buildTreadmill(parent: Instance, it, x: number, z: number)
 			end
 		end)
 	end
-	-- 뒤쪽 계단
-	zp(m, { Name = "Step", Size = V(W, 0.8, 3), CFrame = CFrame.new(x, 0.4, z + Lz / 2 + 3.5), Color = C3(60, 62, 75), Material = Enum.Material.DiamondPlate })
+	-- 뒤쪽 경사 진입 스텝
+	zp(m, { Name = "Step", Size = V(W + 0.8, 0.75, 2.6), CFrame = CFrame.new(x, 0.38, z + Lz / 2 + 2.4), Color = midMetal, Material = Enum.Material.DiamondPlate })
 	m.PrimaryPart = belt
 	m.Parent = parent
 	table.insert(treadmills, belt)
@@ -815,12 +854,12 @@ local function buildZone()
 	zp(zone, { Name = "ZoneFloor", Size = V(176, 0.6, 64), CFrame = CFrame.new(O + V(0, 0.3, 0)), Color = C3(48, 52, 80), Material = Enum.Material.Marble })
 	zp(zone, { Name = "ZoneTrim", Size = V(177, 0.2, 65), CFrame = CFrame.new(O + V(0, 0.1, 0)), Color = C3(255, 210, 90), Material = Enum.Material.Neon })
 
-	-- 런닝머신 4대 (오른쪽)
+	-- 런닝머신 4대 (오른쪽, 실제 헬스장처럼 깔끔한 간격 배치)
 	local tm = Instance.new("Folder")
 	tm.Name = "Treadmills"
 	tm.Parent = zone
 	for i, it in Shop.Treadmills do
-		buildTreadmill(tm, it, O.X - 22 + (i - 1) * 30, O.Z + 2)
+		buildTreadmill(tm, it, O.X - 18 + (i - 1) * 24, O.Z + 2)
 	end
 	local tmSign = zp(zone, { Name = "TreadmillSign", Size = V(60, 6, 0.6), CFrame = CFrame.new(O.X + 23, 26, O.Z - 22), Color = C3(25, 25, 45) })
 	sign(tmSign, "🏃 런닝머신 — 올라가면 자동으로 달리며 코인!", Enum.NormalId.Back, C3(255, 220, 80))

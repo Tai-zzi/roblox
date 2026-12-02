@@ -39,7 +39,7 @@ Catalog.Monsters = {
 -- difficulty: 1~3 (별)
 Catalog.Maps = {
 	-- 스피드전: 좋은 라인 + 드리프트 + 부스터 발판, 지름길
-	{ id = "desert_speed", theme = "desert", mode = "Speed", name = "피라미드 횜랑", difficulty = 1, desc = "피라미드 안 횟불 회랑을 질주", indoor = "pyramid" },
+	{ id = "desert_speed", theme = "desert", mode = "Speed", name = "피라미드 회랑", difficulty = 1, desc = "피라미드 안 횃불 회랑을 질주", indoor = "pyramid" },
 	{ id = "snow_speed", theme = "snow", mode = "Speed", name = "설산 빙판 활강", difficulty = 2, desc = "빙판 내리막 자동 활강, 동굴 갈림길", downhill = true },
 	{ id = "beach_speed", theme = "beach", mode = "Speed", name = "파도 다리", difficulty = 1, desc = "섬과 섬을 잇는 다리와 석주 점프" },
 	{ id = "jungle_speed", theme = "jungle", mode = "Speed", name = "덩굴 유적 레이스", difficulty = 1, desc = "오르내리는 유적 계단길" },

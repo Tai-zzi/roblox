@@ -213,12 +213,14 @@ RunService.RenderStepped:Connect(function(dt)
 			tex.OffsetStudsV = (tex.OffsetStudsV - dt * (belt:GetAttribute("BeltSpeed") or 16)) % 2
 		end
 	end
-	-- 벨트 위 네온 줄이 벨트와 같이 흐름
+	-- 벨트 위 네온 줄이 벨트 길이에 맞춰 부드럽게 흐름
 	local tt = os.clock()
 	for _, s in CollectionService:GetTagged("RunnerTreadStripe") do
 		local bz = s:GetAttribute("BeltZ") or 0
 		local base = s:GetAttribute("StripeBase") or bz
-		local off = ((base - bz + 15 + tt * 16) % 30) - 15
+		local half = s:GetAttribute("BeltHalf") or 10
+		local span = half * 2
+		local off = ((base - bz + half + tt * 16) % span) - half
 		s.CFrame = CFrame.new(s.Position.X, s.Position.Y, bz + off)
 	end
 end)

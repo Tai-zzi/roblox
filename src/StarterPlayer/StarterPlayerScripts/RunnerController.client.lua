@@ -130,18 +130,41 @@ local stompReadyAt = 0
 local shakeAmp = 0
 local lastLaunch = -10 -- 의도한 상승(점프/패드/밟기) 시각: 계단 튕김 방지용
 local ctrlHeld, ctrlPressedAt = false, -10
-local drifting, driftDir, driftStart, driftLat, driftAir = false, 1, 0, 0, 0
+local drifting, driftDir, driftStart, driftLat, driftAir, lastDriftTier = false, 1, 0, 0, 0, 0
+local driftLean = 0 -- 현재 드리프트 좌우 기울기 (-1 ~ +1 부드럽게 전환)
 local driftFx: Attachment? = nil
+local driftTrails: { Instance } = {}
+local driftRoll = 0 -- 드리프트 카메라 기울기(라디안)
+local footstepAcc = 0
 local slowUntil = 0
+local rocketUntil = 0 -- 🚀 로켓 탑승 무적/초고속
+local bubbleUntil = 0 -- 🫧 비눗방울 갇힘
+local rocketModel: Model? = nil
+local landingBoostUntil = 0 -- 착지 직후 CTRL 순간 부스터 유효 시각
+local lastCtrlTap = -10
+local zKeyWas = false
 local boostGauge, boosterCount, instantUntil, lastShiftPress = 0, 0, 0, -10
 local pushVel = Vector3.zero -- [v5] 펫에게 밀린 옆 방향 속도 (점점 줄어듦)
 local cornerTurn = 0 -- [v5] 앞쪽 커브 방향/세기 (+ = 우회전)
 local iceLat, slopeBonus = 0, 0
 local airBoostReady = false -- 2단 점프 후 착지 전까지 SHIFT = 공중 부스트
 local iceFwd = 0 -- 빙판 전진 속도(관성)
-local ctrlCas, ctrlKey, shiftKeyWas = false, false, false
+local ctrlCas, ctrlKey, shiftKeyWas, qDriftHeld, eDriftHeld = false, false, false, false, false
 local FLIP_TIME = 0.62
-local TIER_COLORS = { [0] = Color3.fromRGB(230, 240, 255), [1] = Color3.fromRGB(255, 170, 40), [2] = Color3.fromRGB(200, 90, 255) }
+local TIER_COLORS = { [0] = Color3.fromRGB(140, 225, 255), [1] = Color3.fromRGB(255, 165, 35), [2] = Color3.fromRGB(210, 95, 255) }
+local THEME_FOOT_COLOR = {
+	desert = Color3.fromRGB(228, 195, 130),
+	snow = Color3.fromRGB(235, 248, 255),
+	beach = Color3.fromRGB(140, 235, 245),
+	jungle = Color3.fromRGB(120, 195, 90),
+	neon = Color3.fromRGB(0, 255, 245),
+	hell = Color3.fromRGB(255, 110, 30),
+	factory = Color3.fromRGB(190, 190, 200),
+	pirate = Color3.fromRGB(195, 160, 115),
+	space = Color3.fromRGB(140, 180, 255),
+	candy = Color3.fromRGB(255, 170, 220),
+	carnival = Color3.fromRGB(210, 110, 255),
+}
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -186,26 +209,53 @@ local function play(name: string)
 	end
 end
 
--- [v5] 점프 목소리: 캐릭터 몸에서 나는 3D 소리 (매번 음높이를 살짝 바꿈)
+-- [v6] 점프 목소리 ("헛!", "핫!", "흑!" 사람 기합 랜덤 재생 — 본인은 선명한 로컬 사운드, 타인은 3D 사운드)
 local lastVoice = 0
+local lastVoiceIdx: { [string]: number } = {}
+local voiceSoundCache: { [string]: Sound } = {}
 local function voice(kind: string, char: Model?)
 	char = char or player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local id = Config.VoiceSounds and Config.VoiceSounds[kind]
-	if not (hrp and id) then
+	local entry = Config.VoiceSounds and Config.VoiceSounds[kind]
+	if not (hrp and entry) then
+		return
+	end
+	local id: string
+	if type(entry) == "table" and #entry > 0 then
+		local idx = math.random(1, #entry)
+		if #entry > 1 and idx == lastVoiceIdx[kind] then
+			idx = (idx % #entry) + 1
+		end
+		lastVoiceIdx[kind] = idx
+		id = entry[idx]
+	elseif type(entry) == "string" then
+		id = entry
+	else
 		return
 	end
 	if char == player.Character then
-		if os.clock() - lastVoice < 0.18 then
+		if os.clock() - lastVoice < 0.16 then
 			return
 		end
 		lastVoice = os.clock()
+		local s = voiceSoundCache[id]
+		if not s then
+			s = Instance.new("Sound")
+			s.Name = "Voice_" .. kind
+			s.SoundId = id
+			s.Parent = script
+			voiceSoundCache[id] = s
+		end
+		s.Volume = Config.VOICE_VOLUME or 1.15
+		s.PlaybackSpeed = 0.94 + math.random() * 0.18
+		SoundService:PlayLocalSound(s)
+		return
 	end
 	local s = Instance.new("Sound")
 	s.SoundId = id
-	s.Volume = Config.VOICE_VOLUME or 0.8
-	s.PlaybackSpeed = 0.95 + math.random() * 0.15
-	s.RollOffMaxDistance = 80
+	s.Volume = Config.VOICE_VOLUME or 1.1
+	s.PlaybackSpeed = 0.94 + math.random() * 0.18
+	s.RollOffMaxDistance = 85
 	s.Parent = hrp
 	s:Play()
 	Debris:AddItem(s, 3)
@@ -215,7 +265,7 @@ end
 local function ringBurst(pos: Vector3, color: Color3, size: number, duration: number)
 	local p = Instance.new("Part")
 	p.Shape = Enum.PartType.Cylinder
-	p.Size = Vector3.new(0.2, 2, 2)
+	p.Size = Vector3.new(0.22, 2, 2)
 	p.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2)
 	p.Anchored = true
 	p.CanCollide = false
@@ -223,10 +273,61 @@ local function ringBurst(pos: Vector3, color: Color3, size: number, duration: nu
 	p.CanTouch = false
 	p.Material = Enum.Material.Neon
 	p.Color = color
-	p.Transparency = 0.15
+	p.Transparency = 0.12
 	p.Parent = camera
-	TweenService:Create(p, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.2, size, size), Transparency = 1 }):Play()
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Range = math.clamp(size * 0.9, 8, 28)
+	light.Brightness = 2.4
+	light.Parent = p
+	TweenService:Create(light, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Brightness = 0 }):Play()
+	TweenService:Create(p, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.08, size, size), Transparency = 1 }):Play()
 	Debris:AddItem(p, duration + 0.1)
+end
+
+local function doubleRingBurst(pos: Vector3, colorA: Color3, colorB: Color3, size: number, duration: number)
+	ringBurst(pos, colorA, size, duration)
+	task.delay(0.06, function()
+		ringBurst(pos + UP * 0.35, colorB, size * 1.35, duration * 1.15)
+	end)
+end
+
+local function playChime(pitch: number, vol: number?)
+	local s = Instance.new("Sound")
+	s.SoundId = "rbxasset://sounds/volume_slider.ogg"
+	s.PlaybackSpeed = pitch
+	s.Volume = vol or 0.65
+	s.Parent = script
+	SoundService:PlayLocalSound(s)
+	Debris:AddItem(s, 1.2)
+end
+
+local function clearDriftTrails()
+	for _, inst in driftTrails do
+		if inst.Parent then
+			if inst:IsA("Trail") then
+				inst.Enabled = false
+				Debris:AddItem(inst, 0.45)
+			else
+				Debris:AddItem(inst, 0.45)
+			end
+		end
+	end
+	table.clear(driftTrails)
+end
+
+local function findRootMotor(char: Model): (Motor6D?, boolean)
+	local lowerTorso = char:FindFirstChild("LowerTorso")
+	local m15 = lowerTorso and lowerTorso:FindFirstChild("Root")
+	if m15 and m15:IsA("Motor6D") then
+		return m15, true
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local m6 = hrp and hrp:FindFirstChild("RootJoint")
+	if m6 and m6:IsA("Motor6D") then
+		return m6, false
+	end
+	return nil, true
 end
 
 local function particleBurst(pos: Vector3, color: Color3, count: number, texture: string, speed: number, size: number)
@@ -395,39 +496,41 @@ local TUMBLE_ROT = {
 	end,
 }
 
-RunService.RenderStepped:Connect(function()
+-- 덤블링(공중제비): Stepped 에서 Animator Transform 을 덮어써 기본 점프 모션과 충돌 없이 깔끔하게 360° 앞공중돌기
+local function stepTumbles()
 	for char, tb in tumbles do
 		local a = (now() - tb.t0) / FLIP_TIME
 		if a >= 1 or not char.Parent then
 			restoreTumble(char)
 		else
-			-- 덤블링(앞공중돌기): 팔 뻗기 → 웅크리며 360° 회전 → 팔다리 펼치며 착지 자세
 			local e = if a < 0.5 then 2 * a * a else 1 - (-2 * a + 2) ^ 2 / 2 -- ease in-out
-			local tuck = math.clamp(math.sin(math.pi * math.clamp((a - 0.08) / 0.8, 0, 1)), 0, 1)
-			local reach = math.clamp(1 - a * 5, 0, 1) -- 시작할 때 팔을 위로 뻗음
+			local tuck = math.clamp(math.sin(math.pi * math.clamp((a - 0.05) / 0.85, 0, 1)), 0, 1)
+			local reach = math.clamp(1 - a * 5, 0, 1)
 			for _, m in tb.motors do
 				if m.m.Parent then
+					m.m.Transform = CFrame.new()
 					if m.kind == "root" then
-						-- 허리(몸 중심)를 축으로 한 바퀴 + 살짝 비틀기
-						m.m.C0 = m.c0 * CFrame.new(0, 0.3, 0) * (TUMBLE_ROT[tb.motion] or TUMBLE_ROT.flip)(e) * CFrame.new(0, -0.3, 0)
+						m.m.C0 = m.c0 * CFrame.new(0, 0.35, 0) * (TUMBLE_ROT[tb.motion] or TUMBLE_ROT.flip)(e) * CFrame.new(0, -0.35, 0)
 					elseif m.kind == "hip" then
-						m.m.C0 = m.c0 * CFrame.Angles(tuck * 1.9, 0, 0)
+						m.m.C0 = m.c0 * CFrame.Angles(tuck * 2.0, 0, 0)
 					elseif m.kind == "knee" then
-						m.m.C0 = m.c0 * CFrame.Angles(-tuck * 2.3, 0, 0)
+						m.m.C0 = m.c0 * CFrame.Angles(-tuck * 2.4, 0, 0)
 					elseif m.kind == "elbow" then
-						m.m.C0 = m.c0 * CFrame.Angles(tuck * 1.2, 0, 0)
+						m.m.C0 = m.c0 * CFrame.Angles(tuck * 1.3, 0, 0)
 					elseif m.kind == "hip6" then
-						m.m.C0 = m.c0 * CFrame.Angles(0, 0, (if m.m.Name == "Left Hip" then -1 else 1) * tuck * 1.6)
+						m.m.C0 = m.c0 * CFrame.Angles(0, 0, (if m.m.Name == "Left Hip" then -1 else 1) * tuck * 1.7)
 					elseif m.kind == "arm6" then
-						m.m.C0 = m.c0 * CFrame.Angles(0, 0, (if m.m.Name == "Left Shoulder" then -1 else 1) * (tuck * 1.3 + reach * 2.6))
+						m.m.C0 = m.c0 * CFrame.Angles(0, 0, (if m.m.Name == "Left Shoulder" then -1 else 1) * (tuck * 1.4 + reach * 2.6))
 					else
-						m.m.C0 = m.c0 * CFrame.Angles(tuck * 1.4 + reach * 2.8, 0, 0)
+						m.m.C0 = m.c0 * CFrame.Angles(tuck * 1.5 + reach * 2.8, 0, 0)
 					end
 				end
 			end
 		end
 	end
-end)
+end
+RunService.Stepped:Connect(stepTumbles)
+RunService:BindToRenderStep("RunnerTumble", Enum.RenderPriority.Character.Value + 5, stepTumbles)
 
 Remotes:WaitForChild("Tumble").OnClientEvent:Connect(function(who)
 	if typeof(who) == "Instance" and who:IsA("Player") and who ~= player then
@@ -610,19 +713,22 @@ end
 -- 드리프트 성공 보상: CTRL 을 떼는 순간 단계별 미니 부스트가 바로 나감
 local function driftMiniBoost(tier: number)
 	local speed = if tier >= 2 then Config.DRIFT_BOOST2 elseif tier == 1 then Config.DRIFT_BOOST1 else Config.DRIFT_BOOST0
-	local dur = if tier >= 2 then 1.1 elseif tier == 1 then 0.8 else 0.55
+	local dur = if tier >= 2 then 1.2 elseif tier == 1 then 0.85 else 0.6
 	addBoost(speed, dur)
 	pushForward(speed)
 	play("Boost")
+	playChime(1.1 + tier * 0.22, 0.55)
 	local f = feetPos()
 	if f then
-		ringBurst(f, TIER_COLORS[tier], 10 + tier * 3, 0.3)
+		doubleRingBurst(f, Color3.new(1, 1, 1), TIER_COLORS[tier], 10 + tier * 4, 0.35)
+		particleBurst(f + UP * 0.6, TIER_COLORS[tier], 18 + tier * 12, SPARKLE, 14 + tier * 4, 0.65)
 	end
 	local _, _, hrp = getCharacter()
-	if hrp and tier >= 1 then
+	if hrp then
 		trailBurst(hrp, TIER_COLORS[tier], dur)
 	end
-	banner(if tier >= 2 then "🔥 슈퍼 드리프트 부스트!" elseif tier == 1 then "✨ 드리프트 부스트!" else "드리프트 성공!")
+	shake(0.25 + tier * 0.2)
+	banner(if tier >= 2 then "🔥 슈퍼 드리프트 부스트!" elseif tier == 1 then "✨ 드리프트 부스트!" else "💨 드리프트 성공!")
 end
 
 local function driftTier(t: number): number
@@ -630,56 +736,98 @@ local function driftTier(t: number): number
 	return if c >= Config.DRIFT_TIER2 then 2 elseif c >= Config.DRIFT_TIER1 then 1 else 0
 end
 
-local function startDrift(dir: number)
+local function startDrift(dir: number, grounded: boolean)
 	local char, hum, hrp = getCharacter()
 	if not (char and hum and hrp) or drifting or sliding or now() < stunUntil then
 		return
 	end
-	if hum.FloorMaterial == Enum.Material.Air then
+	if not grounded then
 		return
 	end
 	cancelFlip()
 	drifting = true
-	driftDir = dir
+	driftDir = if dir ~= 0 then dir else 0
+	driftLean = driftDir
 	driftStart = now()
 	driftAir = 0
-	-- [v5] 드리프트 시작 = 옆으로 확 꺾임 (킥)
-	driftLat = hrp.AssemblyLinearVelocity:Dot(RIGHT) + dir * Config.DRIFT_KICK
-	local lowerTorso = char:FindFirstChild("LowerTorso")
-	local motor = lowerTorso and lowerTorso:FindFirstChild("Root")
-	if motor and motor:IsA("Motor6D") then
+	lastDriftTier = 0
+	-- [v7] CTRL 드리프트: 누르는 즉시 미끄러지며 방향을 빠르고 자유롭게 전환 가능
+	local curLat = hrp.AssemblyLinearVelocity:Dot(RIGHT)
+	driftLat = curLat + driftDir * (Config.DRIFT_KICK * 0.75)
+	if driftDir ~= 0 then
+		local curV = hrp.AssemblyLinearVelocity
+		local kickVec = FORWARD * math.max(curV:Dot(FORWARD), Config.DRIFT_MIN_SPEED) + RIGHT * driftLat
+		hrp.AssemblyLinearVelocity = Vector3.new(kickVec.X, curV.Y, kickVec.Z)
+	end
+	playChime(0.85, 0.45)
+
+	-- R15 / R6 모두 지원하는 드리프트 기울기 기준 관절 확보 (매 프레임 방향에 맞춰 부드럽게 기울어짐)
+	local motor = findRootMotor(char)
+	if motor then
 		rootMotor = motor
 		rootC0 = motor.C0
-		TweenService:Create(motor, TweenInfo.new(0.12), { C0 = motor.C0 * CFrame.new(0, -0.5, 0) * CFrame.Angles(0, -dir * math.rad(35), dir * math.rad(-18)) }):Play()
 	end
+
+	local footY = -(hum.HipHeight + hrp.Size.Y / 2) + 0.25
 	local att = Instance.new("Attachment")
 	att.Name = "DriftSparks"
-	att.Position = Vector3.new(0, -(hum.HipHeight + hrp.Size.Y / 2) + 0.3, 0.8)
+	att.Position = Vector3.new(-dir * 0.45, footY, 0.7)
 	att.Parent = hrp
 	local pe = Instance.new("ParticleEmitter")
 	pe.Name = "Sparks"
 	pe.Texture = SPARKLE
 	pe.LightEmission = 1
-	pe.Color = ColorSequence.new(TIER_COLORS[0])
-	pe.Size = NumberSequence.new(0.55, 0)
-	pe.Lifetime = NumberRange.new(0.2, 0.4)
-	pe.Speed = NumberRange.new(8, 14)
-	pe.SpreadAngle = Vector2.new(45, 45)
+	pe.Color = ColorSequence.new(Color3.new(1, 1, 1), TIER_COLORS[0])
+	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.75), NumberSequenceKeypoint.new(0.6, 0.4), NumberSequenceKeypoint.new(1, 0) })
+	pe.Lifetime = NumberRange.new(0.22, 0.48)
+	pe.Speed = NumberRange.new(10, 18)
+	pe.SpreadAngle = Vector2.new(55, 38)
 	pe.EmissionDirection = Enum.NormalId.Back
-	pe.Acceleration = Vector3.new(0, -30, 0)
-	pe.Rate = 70
+	pe.Acceleration = Vector3.new(-dir * 16, -28, 0)
+	pe.Rate = 85
 	pe.Parent = att
 	local dust = Instance.new("ParticleEmitter")
+	dust.Name = "Dust"
 	dust.Texture = SMOKE
-	dust.Color = ColorSequence.new(Color3.fromRGB(230, 220, 200))
-	dust.Size = NumberSequence.new(0.8, 2.4)
-	dust.Transparency = NumberSequence.new(0.4, 1)
-	dust.Lifetime = NumberRange.new(0.4, 0.7)
-	dust.Speed = NumberRange.new(2, 4)
+	local themeCol = THEME_FOOT_COLOR[GameState:GetAttribute("MapTheme") or ""] or Color3.fromRGB(230, 220, 200)
+	dust.Color = ColorSequence.new(themeCol)
+	dust.Size = NumberSequence.new(0.9, 2.8)
+	dust.Transparency = NumberSequence.new(0.35, 1)
+	dust.Lifetime = NumberRange.new(0.35, 0.65)
+	dust.Speed = NumberRange.new(3, 6)
 	dust.EmissionDirection = Enum.NormalId.Back
-	dust.Rate = 24
+	dust.Rate = 32
 	dust.Parent = att
+	local sparkLight = Instance.new("PointLight")
+	sparkLight.Name = "SparkLight"
+	sparkLight.Color = TIER_COLORS[0]
+	sparkLight.Range = 12
+	sparkLight.Brightness = 1.6
+	sparkLight.Parent = att
 	driftFx = att
+
+	-- 좌우 발 스키드 광선 트레일
+	clearDriftTrails()
+	for _, sx in { -0.75, 0.75 } do
+		local a0 = Instance.new("Attachment")
+		a0.Position = Vector3.new(sx - 0.12, footY + 0.08, 0.25)
+		a0.Parent = hrp
+		local a1 = Instance.new("Attachment")
+		a1.Position = Vector3.new(sx + 0.12, footY + 0.08, 0.25)
+		a1.Parent = hrp
+		local tr = Instance.new("Trail")
+		tr.Name = "DriftSkid"
+		tr.Attachment0, tr.Attachment1 = a0, a1
+		tr.Color = ColorSequence.new(TIER_COLORS[0])
+		tr.Transparency = NumberSequence.new(0.15, 1)
+		tr.LightEmission = 0.85
+		tr.Lifetime = 0.45
+		tr.MinLength = 0.05
+		tr.Parent = hrp
+		table.insert(driftTrails, tr)
+		table.insert(driftTrails, a0)
+		table.insert(driftTrails, a1)
+	end
 end
 
 local function endDrift(release: boolean)
@@ -690,17 +838,18 @@ local function endDrift(release: boolean)
 	local t = now()
 	local tier = driftTier(t)
 	if rootMotor and rootC0 and rootMotor.Parent then
-		TweenService:Create(rootMotor, TweenInfo.new(0.15), { C0 = rootC0 }):Play()
+		TweenService:Create(rootMotor, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { C0 = rootC0 }):Play()
 	end
 	rootMotor, rootC0 = nil, nil
 	if driftFx then
 		driftFx:Destroy()
 		driftFx = nil
 	end
+	clearDriftTrails()
 	-- 드리프트 성공(DRIFT_SUCCESS 초 이상) → 즉시 미니 부스트. 직후 SHIFT 를 누르면 순간 부스트로 더 강하게
 	if release and t - driftStart >= Config.DRIFT_SUCCESS and runState == RunStates.Running and t >= stunUntil then
 		driftMiniBoost(tier)
-		if t - lastShiftPress <= 0.2 then
+		if t - lastShiftPress <= 0.25 then
 			instantBoost()
 		else
 			instantUntil = t + Config.INSTANT_BOOST_WINDOW
@@ -881,14 +1030,22 @@ local function onJumpPressed()
 	if hum.Sit then
 		return -- 앉아 있으면 기본 동작(일어서기)
 	end
+	local humState = hum:GetState()
 	local airborne = hum.FloorMaterial == Enum.Material.Air
+		or humState == Enum.HumanoidStateType.Freefall
+		or humState == Enum.HumanoidStateType.Jumping
 	if runState ~= RunStates.Running and collaboratorMovementActive() then
-		-- 로비: 점프 힘은 협업자 DoubleJump 모듈이 처리, 덤블링 모션/이펙트만 여기서 재생
-		if airborne and not airJumpUsed and t - leftGroundAt > 0.12 then
+		-- 로비: 점프 힘은 협업자 DoubleJump 모듈이 처리, 덤블링 모션/기합/이펙트는 여기서 확실히 재생
+		if airborne and not airJumpUsed and t - leftGroundAt > 0.1 then
 			airJumpUsed = true
 			voice("DoubleJump")
 			playTumble(player.Character)
 			Remotes:WaitForChild("Tumble"):FireServer()
+			local f = feetPos()
+			if f then
+				ringBurst(f, Color3.fromRGB(160, 230, 255), 11, 0.3)
+				particleBurst(f, Color3.fromRGB(200, 240, 255), 16, SPARKLE, 9, 0.55)
+			end
 		end
 		return
 	end
@@ -919,30 +1076,40 @@ UserInputService.JumpRequest:Connect(function()
 	end
 end)
 
--- SHIFT: 드리프트 중(또는 드리프트 직후) / 2단 점프 공중에서만 부스트. 그 외에는 아무 일 없음
+-- SHIFT: 경기 중 슬라이딩 (로비에서는 기본 대쉬 유지)
 local function onDashPressed()
 	local t = now()
 	lastDashPress = t
 	lastShiftPress = t
-	if runState ~= RunStates.Running or t < stunUntil then
+	if runState ~= RunStates.Running or t < stunUntil or rocketUntil > t then
 		return
 	end
 	if drifting then
-		if t - driftStart >= Config.DRIFT_SUCCESS then
-			endDrift(true) -- 드리프트 성공 보상 + 순간 부스트 (lastShiftPress 가 방금이라 바로 발동)
-		else
-			endDrift(false)
-			instantBoost()
-		end
-		return
+		endDrift(true)
 	end
-	if t <= instantUntil then
-		instantBoost()
-		return
+	startSlide()
+end
+
+-- 착지 순간 CTRL 입력 시 발동하는 착지 순간 부스터
+local function triggerLandingCtrlBoost()
+	landingBoostUntil = 0
+	lastCtrlTap = -10
+	addBoost(Config.INSTANT_BOOST_SPEED, Config.INSTANT_BOOST_TIME)
+	pushForward(Config.INSTANT_BOOST_SPEED)
+	addGauge(Config.INSTANT_GAUGE)
+	play("StartBoost")
+	playChime(1.3, 0.65)
+	local f = feetPos()
+	if f then
+		doubleRingBurst(f, Color3.fromRGB(255, 230, 90), Color3.fromRGB(110, 235, 255), 16, 0.4)
+		particleBurst(f + UP * 0.8, Color3.fromRGB(160, 245, 255), 28, SPARKLE, 18, 0.75)
 	end
-	if airBoostReady then
-		airBoost()
+	local _, _, hrp = getCharacter()
+	if hrp then
+		trailBurst(hrp, Color3.fromRGB(110, 235, 255), Config.INSTANT_BOOST_TIME)
 	end
+	shake(0.5)
+	banner("⚡ 착지 순간 부스터!")
 end
 
 ---------------------------------------------------------------- landing
@@ -962,7 +1129,7 @@ local function onLanded()
 		end
 	end
 	if awaitingStart then
-		-- 출발선 착지: 카메라 흔들림 + 먼지/바람
+		-- 출발선 착지: 카메라 흔들림 + 먼지/바람. 착지 순간 CTRL(또는 SPACE) = 시작 순간 부스터!
 		awaitingStart = false
 		shake(1.6)
 		local f = feetPos()
@@ -971,7 +1138,7 @@ local function onLanded()
 			particleBurst(f + UP * 0.5, Color3.fromRGB(225, 195, 145), 30, SMOKE, 16, 1.6)
 		end
 		play("Slam")
-		if t - lastJumpPress <= Config.START_BOOST_WINDOW then
+		if t - lastCtrlTap <= Config.START_BOOST_WINDOW or t - lastJumpPress <= Config.START_BOOST_WINDOW then
 			grantStartBoost()
 		else
 			startPending = true
@@ -981,7 +1148,19 @@ local function onLanded()
 		end
 		return
 	end
-	local _ = airTime -- (착지 대시는 SHIFT 규칙 변경으로 제거)
+	if not awaitingStart and airTime >= 0.22 and runState == RunStates.Running and t >= stunUntil then
+		local f = feetPos()
+		if f then
+			local col = THEME_FOOT_COLOR[GameState:GetAttribute("MapTheme") or ""] or Color3.fromRGB(220, 210, 195)
+			particleBurst(f + UP * 0.2, col, 8, SMOKE, 7, 0.9)
+		end
+		-- 떨어짐과 동시에 CTRL 누름 → 즉시 순간 부스터! (직후 0.3초 이내 눌러도 인정)
+		if t - lastCtrlTap <= 0.30 then
+			triggerLandingCtrlBoost()
+		else
+			landingBoostUntil = t + 0.30
+		end
+	end
 end
 
 local function hookHumanoid(char: Model)
@@ -994,8 +1173,16 @@ local function hookHumanoid(char: Model)
 			if old ~= Enum.HumanoidStateType.Freefall and old ~= Enum.HumanoidStateType.Jumping then
 				leftGroundAt = now()
 			end
-		elseif old == Enum.HumanoidStateType.Freefall and (new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running or new == Enum.HumanoidStateType.RunningNoPhysics) then
-			onLanded()
+		elseif new == Enum.HumanoidStateType.Landed
+			or new == Enum.HumanoidStateType.Running
+			or new == Enum.HumanoidStateType.RunningNoPhysics
+			or new == Enum.HumanoidStateType.Swimming
+			or new == Enum.HumanoidStateType.Climbing then
+			if old == Enum.HumanoidStateType.Freefall or old == Enum.HumanoidStateType.Jumping then
+				onLanded()
+			else
+				airJumpUsed = false
+			end
 		end
 	end)
 end
@@ -1031,15 +1218,24 @@ local function onDashAction(_, inputState, input)
 	return Enum.ContextActionResult.Sink
 end
 
--- CTRL(+←→): 드리프트. 누른 채로 방향키를 누르면 시작, 떼면 끝 (빙판 맵 포함 모든 맵)
-local function onDriftAction(_, inputState, input)
-	if isKeyboard(input) then
-		return Enum.ContextActionResult.Sink
-	end
+-- CTRL / ALT (+←→) 또는 Q(좌)/E(우): 드리프트. 누른 채로 유지하면 차징, 떼면 미니 부스트 (빙판 맵 포함 모든 맵)
+local function onDriftAction(actionName, inputState, _input)
 	if inputState == Enum.UserInputState.End or inputState == Enum.UserInputState.Cancel then
-		ctrlCas = false
+		if actionName == "RunnerDriftQ" then
+			qDriftHeld = false
+		elseif actionName == "RunnerDriftE" then
+			eDriftHeld = false
+		else
+			ctrlCas = false
+		end
 	elseif inputState == Enum.UserInputState.Begin and runState == RunStates.Running then
-		ctrlCas = true
+		if actionName == "RunnerDriftQ" then
+			qDriftHeld = true
+		elseif actionName == "RunnerDriftE" then
+			eDriftHeld = true
+		else
+			ctrlCas = true
+		end
 		ctrlPressedAt = now()
 	end
 	return Enum.ContextActionResult.Sink
@@ -1085,20 +1281,20 @@ local function updateBindings()
 	if wantItem ~= itemBound then
 		itemBound = wantItem
 		if wantItem then
-			ContextActionService:BindAction("RunnerItem", onItemAction, true, Enum.KeyCode.Z, Enum.KeyCode.ButtonY)
-			ContextActionService:SetTitle("RunnerItem", "아이템")
+			ContextActionService:BindActionAtPriority("RunnerItem", onItemAction, true, Enum.ContextActionPriority.High.Value + 50, Enum.KeyCode.Z, Enum.KeyCode.ButtonY)
+			ContextActionService:SetTitle("RunnerItem", "아이템(Z)")
 			ContextActionService:SetPosition("RunnerItem", UDim2.new(1, -240, 1, -160))
 		else
 			ContextActionService:UnbindAction("RunnerItem")
 		end
 	end
-	-- 슬라이딩/앉기: 경기 중 ↓·C, 로비(협업자 이동 모듈 없을 때만) C. Ctrl 은 로비에서 쓰지 않음(협업자 CrouchSlide 와 충돌 방지)
+	-- 슬라이딩: 경기 중 SHIFT(기본) / ↓ / C. 로비에서는 C = 앉기
 	local wantSlide = if running then "run" elseif runState == RunStates.Lobby and not collaboratorMovementActive() then "lobby" else ""
 	if wantSlide ~= slideMode then
 		slideMode = wantSlide
 		ContextActionService:UnbindAction("RunnerSlide")
 		if wantSlide == "run" then
-			ContextActionService:BindAction("RunnerSlide", onSlideAction, true, Enum.KeyCode.Down, Enum.KeyCode.C, Enum.KeyCode.ButtonB)
+			ContextActionService:BindActionAtPriority("RunnerSlide", onSlideAction, true, Enum.ContextActionPriority.High.Value + 50, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.Down, Enum.KeyCode.C, Enum.KeyCode.ButtonB)
 			ContextActionService:SetTitle("RunnerSlide", "슬라이드")
 		elseif wantSlide == "lobby" then
 			ContextActionService:BindAction("RunnerSlide", onSlideAction, true, Enum.KeyCode.C)
@@ -1111,16 +1307,21 @@ local function updateBindings()
 	if running ~= runBound then
 		runBound = running
 		if running then
-			ContextActionService:BindAction("RunnerDrift", onDriftAction, true, Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.ButtonL1)
+			local prio = Enum.ContextActionPriority.High.Value + 50
+			ContextActionService:BindActionAtPriority("RunnerDrift", onDriftAction, true, prio, Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftAlt, Enum.KeyCode.ButtonL1)
 			ContextActionService:SetTitle("RunnerDrift", "드리프트")
 			ContextActionService:SetPosition("RunnerDrift", UDim2.new(1, -310, 1, -90))
-			ContextActionService:BindAction("RunnerBooster", onBoosterAction, true, Enum.KeyCode.Up, Enum.KeyCode.ButtonR2)
+			ContextActionService:BindActionAtPriority("RunnerDriftQ", onDriftAction, false, prio, Enum.KeyCode.Q)
+			ContextActionService:BindActionAtPriority("RunnerDriftE", onDriftAction, false, prio, Enum.KeyCode.E)
+			ContextActionService:BindActionAtPriority("RunnerBooster", onBoosterAction, true, prio, Enum.KeyCode.Up, Enum.KeyCode.ButtonR2)
 			ContextActionService:SetTitle("RunnerBooster", "부스터")
 			ContextActionService:SetPosition("RunnerBooster", UDim2.new(1, -310, 1, -160))
 		else
 			ContextActionService:UnbindAction("RunnerDrift")
+			ContextActionService:UnbindAction("RunnerDriftQ")
+			ContextActionService:UnbindAction("RunnerDriftE")
 			ContextActionService:UnbindAction("RunnerBooster")
-			ctrlHeld, ctrlCas = false, false
+			ctrlHeld, ctrlCas, qDriftHeld, eDriftHeld = false, false, false, false
 		end
 	end
 	local racing = runState == RunStates.Falling or running
@@ -1222,19 +1423,41 @@ RunService.Stepped:Connect(function(_, dt)
 	local char, hum, hrp = getCharacter()
 	updateAxes() -- 굽은 트랙: 내 위치의 진행/오른쪽 방향
 
-	-- 키보드 CTRL/SHIFT 직접 읽기
+	-- 키보드 CTRL/ALT/Q/E/SHIFT/Z 직접 읽기 (CAS + UIS 이중 감지 → Studio 단축키 충돌에도 안정 동작)
 	local typing = UserInputService:GetFocusedTextBox() ~= nil
 	local racingNow = runState == RunStates.Running
-	ctrlKey = racingNow and not typing and (keyHeld(Enum.KeyCode.LeftControl) or keyHeld(Enum.KeyCode.RightControl))
-	if ctrlKey and not ctrlHeld then
+	local fallingNow = runState == RunStates.Falling
+	local qNow = racingNow and not typing and (qDriftHeld or keyHeld(Enum.KeyCode.Q))
+	local eNow = racingNow and not typing and (eDriftHeld or keyHeld(Enum.KeyCode.E))
+	local rawCtrl = not typing and (keyHeld(Enum.KeyCode.LeftControl) or keyHeld(Enum.KeyCode.RightControl) or keyHeld(Enum.KeyCode.LeftAlt))
+	ctrlKey = racingNow and rawCtrl
+	local driftInputHeld = ctrlKey or (ctrlCas and racingNow) or qNow or eNow
+	-- 낙하 중 또는 착지 직후 CTRL 탭 감지 → 착지 순간 부스터 발동!
+	local ctrlJustPressed = (rawCtrl or (ctrlCas and racingNow)) and not ctrlHeld
+	if ctrlJustPressed or (fallingNow and rawCtrl and (t - lastCtrlTap > 0.25)) then
+		lastCtrlTap = t
+		if startPending and t - landedAt <= Config.START_BOOST_WINDOW then
+			grantStartBoost()
+		elseif racingNow and t <= landingBoostUntil and t >= stunUntil then
+			triggerLandingCtrlBoost()
+		end
+	end
+	if driftInputHeld and not ctrlHeld then
 		ctrlPressedAt = t
 	end
-	ctrlHeld = ctrlKey or (ctrlCas and racingNow)
+	ctrlHeld = driftInputHeld
+	-- SHIFT = 슬라이딩
 	local shiftNow = not typing and (keyHeld(Enum.KeyCode.LeftShift) or keyHeld(Enum.KeyCode.RightShift))
 	if shiftNow and not shiftKeyWas then
 		onDashPressed()
 	end
 	shiftKeyWas = shiftNow
+	-- Z = 아이템 사용 (백업 직접 감지)
+	local zNow = racingNow and not typing and keyHeld(Enum.KeyCode.Z)
+	if zNow and not zKeyWas and (player:GetAttribute("Items") or "") ~= "" then
+		Remotes:WaitForChild("UseItem"):FireServer()
+	end
+	zKeyWas = zNow
 
 	-- 스태미나
 	local canRun = runState == RunStates.Running and char and hum and hrp and hum.Health > 0
@@ -1277,7 +1500,9 @@ RunService.Stepped:Connect(function(_, dt)
 		if sprinting then
 			speed = math.max(speed, Config.SPRINT_SPEED)
 		end
-		if furyUntil > t then
+		if rocketUntil > t then
+			speed = math.max(speed, Config.ROCKET_SPEED or 76)
+		elseif furyUntil > t then
 			speed = Config.FURY_SPEED
 		elseif slowUntil > t then
 			speed = math.min(speed, 18) -- 먹물탄/독/눈덩이 감속
@@ -1304,24 +1529,53 @@ RunService.Stepped:Connect(function(_, dt)
 			iceFwd = 0
 		end
 
-		-- 이동: 전진은 자동, 좌우는 별도 속도(STRAFE_SPEED). 드리프트 중에는 관성 있는 옆 미끄러짐
-		if t < stunUntil then
-			hum:Move(Vector3.zero, false) -- 넘어진 동안에는 조작 불가
+		-- 이동: 전진은 자동, 좌우는 별도 속도(STRAFE_SPEED). CTRL 드리프트 시 미끄러지듯 빠르고 자유롭게 방향 전환!
+		if t < bubbleUntil then
+			-- 🫧 비눗방울에 갇혀 공중에 두둥실 떠서 정지
+			hum:Move(Vector3.zero, false)
+			hum.WalkSpeed = 0
+			local bv = hrp.AssemblyLinearVelocity
+			hrp.AssemblyLinearVelocity = Vector3.new(bv.X * 0.85, math.sin(t * 5) * 4 + 2, bv.Z * 0.85)
+		elseif t < stunUntil then
+			hum:Move(Vector3.zero, false) -- 넘어진/감전된 동안에는 조작 불가
 			hum.WalkSpeed = speed
 		else
+			-- 커브 곡률을 드리프트 판정보다 먼저 계산
+			local turn = 0
+			if hrp then
+				local d = Config.distanceOf(hrp.Position, "me")
+				local f0 = Config.trackAxes(d + 2)
+				local f1 = Config.trackAxes(d + 14)
+				turn = math.asin(math.clamp(f0:Cross(f1).Y * -1, -1, 1)) -- + = 우회전
+				cornerTurn = turn
+			end
+
 			local lateral = lateralInput(hum)
-			-- Ctrl 먼저 누르고 곧바로 방향키 → 드리프트로 전환
+			local grounded = hum.FloorMaterial ~= Enum.Material.Air or hit ~= nil
 			local fwdSpeed = hrp.AssemblyLinearVelocity:Dot(FORWARD)
-			if ctrlHeld and not drifting and not sliding and math.abs(lateral) > 0.3 and fwdSpeed > Config.RUN_SPEED * 0.6 then
-				startDrift(if lateral > 0 then 1 else -1) -- CTRL 을 누른 채 방향키를 누르면 드리프트 시작
+
+			-- [v7] CTRL 누르는 즉시 드리프트 시작! 방향키 없이 눌러도 미끄러짐 자세 진입, 좌우 키로 훨씬 빠르고 매끄럽게 방향 전환
+			local steerDir = 0
+			if qNow and not eNow then
+				steerDir = -1
+			elseif eNow and not qNow then
+				steerDir = 1
+			elseif math.abs(lateral) > 0.1 then
+				steerDir = lateral
+			elseif math.abs(turn) > 0.015 then
+				steerDir = math.sign(turn) * 0.75
+			end
+
+			if ctrlHeld and not drifting and not sliding and rocketUntil <= t and grounded and (fwdSpeed > 6 or speed > 12) then
+				startDrift(if steerDir ~= 0 then math.sign(steerDir) else 0, grounded)
 			end
 			local side
 			if drifting then
-				if not ctrlHeld then
-					endDrift(true)
-				elseif hum.FloorMaterial == Enum.Material.Air then
+				if not ctrlHeld or rocketUntil > t then
+					endDrift(rocketUntil <= t)
+				elseif not grounded then
 					driftAir += dt
-					if driftAir > 0.35 then
+					if driftAir > 0.45 then
 						endDrift(false)
 					end
 				else
@@ -1329,27 +1583,58 @@ RunService.Stepped:Connect(function(_, dt)
 				end
 			end
 			if drifting then
-				-- [v5] 드리프트: 옆으로 빠르게 꺾이지만 관성이 커서 조작이 어려움
-				-- 반대 방향키로는 조금만 늦출 수 있고, 방향을 바꿀 수 없으며, 몸이 흔들림
-				local tight = math.clamp(1 + 0.3 * lateral * driftDir, 0.7, 1.3)
-				local wobble = math.sin(t * 9.5) * Config.DRIFT_WOBBLE
-				-- 직선에서는 가벼운 옆 미끄러짐, 커브 안쪽으로 하면 더 깊게 꺾임
-				local inCurve = math.abs(cornerTurn) > 0.02 and math.sign(cornerTurn) == driftDir
-				local base = if inCurve then Config.DRIFT_LATERAL else Config.DRIFT_LATERAL * 0.45
-				local targetLat = driftDir * base * tight + wobble
-				driftLat += (targetLat - driftLat) * (1 - math.exp(-dt * Config.DRIFT_GRIP))
+				-- [v7] 드리프트 = 미끄러지듯 빠르게 방향 전환 (일반 STRAFE 보다 ~1.65배 빠르고 부드러운 슬라이딩 관성, 좌↔우 자유 전환!)
+				local driftTurnSpeed = math.max(Config.STRAFE_SPEED * 1.68, Config.DRIFT_LATERAL * 1.25)
+				local targetLat = steerDir * driftTurnSpeed
+				-- 부드러운 글라이딩 관성 (낮으면 미끄럽고, 6.8이면 쫀득하고 빠르게 방향 전환!)
+				driftLat += (targetLat - driftLat) * (1 - math.exp(-dt * 6.8))
 				side = driftLat
+				if math.abs(steerDir) > 0.1 then
+					driftDir = math.sign(steerDir)
+				end
+				-- 몸통 기울기도 현재 꺾는 방향에 맞춰 실시간 부드럽게 반응 (R15/R6 모두 지원)
+				driftLean += (math.clamp(driftLat / driftTurnSpeed, -1, 1) - driftLean) * (1 - math.exp(-dt * 12))
+				if rootMotor and rootC0 and rootMotor.Parent then
+					local _, isR15 = findRootMotor(char)
+					if isR15 then
+						rootMotor.C0 = rootC0 * CFrame.new(0, -0.42, 0) * CFrame.Angles(0, -driftLean * math.rad(34), driftLean * math.rad(-20))
+					else
+						rootMotor.C0 = rootC0 * CFrame.new(0, 0, -0.38) * CFrame.Angles(0, driftLean * math.rad(20), -driftLean * math.rad(34))
+					end
+				end
 				speed = math.max(speed, Config.DRIFT_MIN_SPEED)
-				if hum.FloorMaterial ~= Enum.Material.Air then
+				if grounded then
 					addGauge(Config.DRIFT_GAUGE_RATE * dt) -- 드리프트하면 부스터 게이지 충전
 				end
+				local curTier = driftTier(t)
+				if curTier > lastDriftTier then
+					lastDriftTier = curTier
+					playChime(1.0 + curTier * 0.28, 0.55)
+					local fp = feetPos()
+					if fp then
+						ringBurst(fp + UP * 0.2, TIER_COLORS[curTier], 8 + curTier * 3, 0.28)
+					end
+				end
+				local tierColor = TIER_COLORS[curTier]
 				if driftFx then
 					local pe = driftFx:FindFirstChild("Sparks") :: ParticleEmitter?
 					if pe then
-						pe.Color = ColorSequence.new(TIER_COLORS[driftTier(t)])
+						pe.Color = ColorSequence.new(Color3.new(1, 1, 1), tierColor)
+						pe.Rate = 75 + curTier * 45
+					end
+					local sl = driftFx:FindFirstChild("SparkLight") :: PointLight?
+					if sl then
+						sl.Color = tierColor
+						sl.Brightness = 1.6 + curTier * 0.9
+					end
+				end
+				for _, tr in driftTrails do
+					if tr:IsA("Trail") and tr.Parent then
+						tr.Color = ColorSequence.new(tierColor)
 					end
 				end
 			else
+				driftLean = 0
 				local target = lateral * Config.STRAFE_SPEED
 				if downhill then
 					-- 빙판: 좌우가 미끄러지듯 천천히 반응
@@ -1359,32 +1644,23 @@ RunService.Stepped:Connect(function(_, dt)
 					iceLat = target
 					side = target
 				end
-				-- [v5] 드리프트를 끝낸 뒤에도 잠시 옆으로 밀려남 (주르륵)
+				-- 드리프트를 끝낸 뒤에도 아주 짧게 미끄러지며 부드럽게 복구
 				if math.abs(driftLat) > 0.5 then
-					side += driftLat
-					driftLat *= math.exp(-dt * Config.DRIFT_RECOVER)
+					side += driftLat * 0.45
+					driftLat *= math.exp(-dt * (Config.DRIFT_RECOVER * 2.2))
 				else
 					driftLat = 0
 				end
 			end
-			-- 빙판 커브: 바깥쪽으로 밀려남 → 안쪽 방향키/드리프트로 버티기
-			-- [v5] 커브: 빠르게 돌면 바깥으로 밀려남 (모든 맵, 빙판은 더 심함)
-			-- 커브 안쪽으로 드리프트하면 안 밀리고 미끄러지듯 커브를 돌아나감 (안쪽으로 살짝 당겨줌)
-			if hrp then
-				local d = Config.distanceOf(hrp.Position, "me")
-				local f0 = Config.trackAxes(d + 2)
-				local f1 = Config.trackAxes(d + 14)
-				local turn = math.asin(math.clamp(f0:Cross(f1).Y * -1, -1, 1)) -- + = 우회전
-				cornerTurn = turn
-				if math.abs(turn) > 0.02 then
-					local curv = turn / 12
-					local k = if downhill then Config.ICE_CORNER_SLIP * 0.6 else Config.CORNER_SLIP
-					local slip = curv * speed * speed * k
-					if drifting and driftDir == math.sign(turn) then
-						slip = -math.sign(turn) * math.min(math.abs(curv) * speed * speed * 0.05, 8) -- 안쪽으로 감기듯
-					end
-					side -= math.clamp(slip, -24, 24)
+			-- 커브 원심력: 빠르게 돌면 바깥으로 밀려남 → CTRL 드리프트 중에는 밀림 상쇄 + 커브 안쪽으로 부드럽게 감김
+			if math.abs(turn) > 0.02 then
+				local curv = turn / 12
+				local k = if downhill then Config.ICE_CORNER_SLIP * 0.6 else Config.CORNER_SLIP
+				local slip = curv * speed * speed * k
+				if drifting then
+					slip = -math.sign(turn) * math.min(math.abs(curv) * speed * speed * 0.07, 10)
 				end
+				side -= math.clamp(slip, -24, 24)
 			end
 			if pushVel.Magnitude > 0.5 then
 				side += pushVel:Dot(RIGHT)
@@ -1395,6 +1671,30 @@ RunService.Stepped:Connect(function(_, dt)
 			local vel = FORWARD * speed + RIGHT * side
 			hum:Move(vel.Unit, false)
 			hum.WalkSpeed = vel.Magnitude
+			-- 드리프트 / 로켓 탑승 중에는 수평 속도를 직접 부드럽게 보정해 즉각적이고 쫀득한 방향 전환 구현
+			if (drifting and grounded) or rocketUntil > t then
+				local curV = hrp.AssemblyLinearVelocity
+				local blend = 1 - math.exp(-dt * 14)
+				local nx = curV.X + (vel.X - curV.X) * blend
+				local nz = curV.Z + (vel.Z - curV.Z) * blend
+				local ny = if rocketUntil > t then math.clamp(math.sin(t * 6) * 1.5, -2, 6) else curV.Y
+				hrp.AssemblyLinearVelocity = Vector3.new(nx, ny, nz)
+			end
+
+			-- 테마별 발자국 먼지/스파크 이펙트
+			if grounded and not drifting and not sliding and rocketUntil <= t then
+				footstepAcc += dt * (speed / Config.RUN_SPEED)
+				if footstepAcc >= 0.16 then
+					footstepAcc = 0
+					local f = feetPos()
+					if f then
+						local th = GameState:GetAttribute("MapTheme") or ""
+						local col = THEME_FOOT_COLOR[th] or Color3.fromRGB(225, 210, 185)
+						local tex = if th == "neon" or th == "space" or th == "candy" or th == "hell" then SPARKLE else SMOKE
+						particleBurst(f + UP * 0.15, col, 3, tex, 4, if tex == SPARKLE then 0.35 else 0.6)
+					end
+				end
+			end
 		end
 		speedFX = math.clamp((speed - Config.RUN_SPEED) / (Config.FURY_SPEED - Config.RUN_SPEED), 0, 1)
 
@@ -1409,8 +1709,8 @@ RunService.Stepped:Connect(function(_, dt)
 			addFury(Config.FURY_PER_SECOND * dt)
 		end
 
-		-- 장애물 피격 (움직이는 장애물, 대왕 문어 촉수)
-		if t >= invulnUntil and furyUntil <= t and #hazards > 0 then
+		-- 장애물 피격 (움직이는 장애물, 대왕 문어 촉수) — 로켓 탑승 중 무적!
+		if t >= invulnUntil and furyUntil <= t and rocketUntil <= t and #hazards > 0 then
 			local touching = workspace:GetPartBoundsInBox(hrp.CFrame, Vector3.new(3.6, 5.5, 3.6), hazardParams)
 			if #touching > 0 then
 				stumble(true, "꽈당! 장애물에 부딪혔어요")
@@ -1460,6 +1760,15 @@ RunService.Stepped:Connect(function(_, dt)
 	player:SetAttribute("BoosterGauge", math.floor(boostGauge))
 	player:SetAttribute("BoosterCount", boosterCount)
 	player:SetAttribute("InstantReady", instantUntil > t)
+	player:SetAttribute("Drifting", drifting)
+	player:SetAttribute("DriftTier", if drifting then driftTier(t) else 0)
+	player:SetAttribute("DriftCharge", if drifting then math.clamp(math.floor(((t - driftStart) / Config.DRIFT_TIER2) * 100), 0, 100) else 0)
+	if hrp and canRun then
+		local v = hrp.AssemblyLinearVelocity
+		player:SetAttribute("SpeedKmh", math.floor(Vector3.new(v.X, 0, v.Z).Magnitude * 3.2))
+	else
+		player:SetAttribute("SpeedKmh", 0)
+	end
 	player:SetAttribute("Fury", math.floor(fury))
 	player:SetAttribute("SpeedFX", speedFX)
 end)
@@ -1553,6 +1862,176 @@ local function applyStun(dur: number, text: string)
 	banner(text)
 end
 
+-- [v7] 신규 아이템 연출: 스턴건 빔 / 물풍선 투사체 / 비눗방울 가두기 / 로켓 탑승
+local function stunBeam(from: BasePart, to: BasePart)
+	local pts = { from.Position }
+	for i = 1, 5 do
+		table.insert(pts, from.Position:Lerp(to.Position, i / 6) + Vector3.new(math.random(-2, 2), math.random(-1, 2), math.random(-2, 2)))
+	end
+	table.insert(pts, to.Position)
+	for i = 1, #pts - 1 do
+		local a, b = pts[i], pts[i + 1]
+		local seg = Instance.new("Part")
+		seg.Size = Vector3.new(0.45, 0.45, (b - a).Magnitude)
+		seg.CFrame = CFrame.lookAt((a + b) / 2, b)
+		seg.Color = Color3.fromRGB(80, 235, 255)
+		seg.Material = Enum.Material.Neon
+		seg.Anchored = true
+		seg.CanCollide = false
+		seg.CanQuery = false
+		seg.CanTouch = false
+		seg.Parent = camera
+		TweenService:Create(seg, TweenInfo.new(0.32), { Transparency = 1 }):Play()
+		Debris:AddItem(seg, 0.36)
+	end
+	ringBurst(to.Position, Color3.fromRGB(90, 235, 255), 14, 0.35)
+end
+
+local function waterBalloonProjectile(from: BasePart, to: BasePart)
+	local ball = Instance.new("Part")
+	ball.Shape = Enum.PartType.Ball
+	ball.Size = Vector3.new(2.2, 2.5, 2.2)
+	ball.Color = Color3.fromRGB(65, 195, 255)
+	ball.Material = Enum.Material.Glass
+	ball.Transparency = 0.15
+	ball.Anchored = true
+	ball.CanCollide = false
+	ball.CanQuery = false
+	ball.CanTouch = false
+	ball.Parent = camera
+	local t0 = now()
+	local conn
+	conn = RunService.RenderStepped:Connect(function()
+		local a = (now() - t0) / 0.55
+		if a >= 1 or not (from.Parent and to.Parent) then
+			conn:Disconnect()
+			if to.Parent then
+				doubleRingBurst(to.Position, Color3.fromRGB(120, 230, 255), Color3.fromRGB(230, 250, 255), 14, 0.4)
+				particleBurst(to.Position, Color3.fromRGB(150, 235, 255), 24, SPARKLE, 14, 0.7)
+			end
+			ball:Destroy()
+			return
+		end
+		local p = from.Position:Lerp(to.Position, a) + UP * math.sin(a * math.pi) * 11
+		ball.CFrame = CFrame.new(p) * CFrame.Angles(a * 8, a * 5, 0)
+	end)
+end
+
+local function spawnBubbleTrap(targetChar: Model, dur: number)
+	local thrp = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not thrp then
+		return
+	end
+	local b = Instance.new("Part")
+	b.Name = "SoapBubbleTrap"
+	b.Shape = Enum.PartType.Ball
+	b.Size = Vector3.one * 2
+	b.Color = Color3.fromRGB(140, 230, 255)
+	b.Material = Enum.Material.ForceField
+	b.Transparency = 0.15
+	b.CanCollide = false
+	b.CanQuery = false
+	b.CanTouch = false
+	b.Massless = true
+	b.CFrame = thrp.CFrame
+	local w = Instance.new("WeldConstraint")
+	w.Part0, w.Part1 = thrp, b
+	w.Parent = b
+	local inner = Instance.new("Part")
+	inner.Shape = Enum.PartType.Ball
+	inner.Size = Vector3.one * 7.8
+	inner.Color = Color3.fromRGB(210, 240, 255)
+	inner.Material = Enum.Material.Glass
+	inner.Transparency = 0.72
+	inner.CanCollide = false
+	inner.CanQuery = false
+	inner.CanTouch = false
+	inner.Massless = true
+	inner.CFrame = thrp.CFrame
+	local w2 = Instance.new("WeldConstraint")
+	w2.Part0, w2.Part1 = thrp, inner
+	w2.Parent = inner
+	inner.Parent = b
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(140, 235, 255)
+	pl.Range = 16
+	pl.Brightness = 1.6
+	pl.Parent = b
+	b.Parent = thrp
+	TweenService:Create(b, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = Vector3.one * 8.4 }):Play()
+	task.delay(dur, function()
+		if b.Parent then
+			ringBurst(thrp.Position, Color3.fromRGB(160, 240, 255), 16, 0.35)
+			particleBurst(thrp.Position, Color3.fromRGB(200, 248, 255), 26, SPARKLE, 16, 0.8)
+			playChime(1.6, 0.55)
+			b:Destroy()
+		end
+	end)
+end
+
+local function spawnRocketVisual(targetChar: Model, dur: number)
+	local thrp = targetChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not thrp then
+		return
+	end
+	local old = thrp:FindFirstChild("RideRocket")
+	if old then
+		old:Destroy()
+	end
+	local m = Instance.new("Model")
+	m.Name = "RideRocket"
+	local function rp(shape, size, off, col, mat)
+		local p = Instance.new("Part")
+		p.Shape = shape
+		p.Size = size
+		p.Color = col
+		p.Material = mat or Enum.Material.SmoothPlastic
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.CFrame = thrp.CFrame * off
+		local w = Instance.new("WeldConstraint")
+		w.Part0, w.Part1 = thrp, p
+		w.Parent = p
+		p.Parent = m
+		return p
+	end
+	-- 로켓 몸통 + 빨간 노즈콘 + 날개 + 불꽃 노즐
+	rp(Enum.PartType.Cylinder, Vector3.new(6.8, 2.2, 2.2), CFrame.new(0, -1.6, 0.2) * CFrame.Angles(0, math.pi / 2, 0), Color3.fromRGB(245, 245, 252), Enum.Material.Metal)
+	rp(Enum.PartType.Ball, Vector3.new(2.2, 2.2, 2.8), CFrame.new(0, -1.6, -3.5), Color3.fromRGB(235, 50, 55), Enum.Material.SmoothPlastic)
+	rp(Enum.PartType.Block, Vector3.new(4.2, 0.25, 2.0), CFrame.new(0, -1.6, 2.5), Color3.fromRGB(235, 50, 55), Enum.Material.SmoothPlastic)
+	rp(Enum.PartType.Block, Vector3.new(0.25, 2.6, 1.8), CFrame.new(0, -0.5, 2.6), Color3.fromRGB(235, 50, 55), Enum.Material.SmoothPlastic)
+	local nozzle = rp(Enum.PartType.Cylinder, Vector3.new(1.0, 1.8, 1.8), CFrame.new(0, -1.6, 3.8) * CFrame.Angles(0, math.pi / 2, 0), Color3.fromRGB(255, 160, 40), Enum.Material.Neon)
+	local fire = Instance.new("ParticleEmitter")
+	fire.Texture = "rbxasset://textures/particles/fire_main.dds"
+	fire.Color = ColorSequence.new(Color3.fromRGB(255, 235, 90), Color3.fromRGB(255, 65, 20))
+	fire.LightEmission = 1
+	fire.Size = NumberSequence.new(2.2, 0.2)
+	fire.Lifetime = NumberRange.new(0.2, 0.45)
+	fire.Speed = NumberRange.new(12, 24)
+	fire.EmissionDirection = Enum.NormalId.Back
+	fire.Rate = 95
+	fire.Parent = nozzle
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Texture = SMOKE
+	smoke.Color = ColorSequence.new(Color3.fromRGB(240, 240, 248))
+	smoke.Size = NumberSequence.new(1.4, 3.8)
+	smoke.Transparency = NumberSequence.new(0.35, 1)
+	smoke.Lifetime = NumberRange.new(0.5, 0.9)
+	smoke.Speed = NumberRange.new(4, 10)
+	smoke.EmissionDirection = Enum.NormalId.Back
+	smoke.Rate = 40
+	smoke.Parent = nozzle
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(255, 140, 40)
+	pl.Range = 22
+	pl.Brightness = 2.6
+	pl.Parent = nozzle
+	m.Parent = thrp
+	Debris:AddItem(m, dur)
+end
+
 Remotes:WaitForChild("ItemEffect").OnClientEvent:Connect(function(kind, a, b)
 	if kind == "monsterSlow" then
 		slowUntil = now() + Config.SLOW_TIME
@@ -1560,7 +2039,68 @@ Remotes:WaitForChild("ItemEffect").OnClientEvent:Connect(function(kind, a, b)
 		banner(tostring(a or "느려졌어요!"))
 		return
 	elseif kind == "stun" then
+		if rocketUntil > now() then
+			return
+		end
 		applyStun(tonumber(b) or 1.2, tostring(a or "스턴!"))
+		return
+	elseif kind == "stunShot" and typeof(a) == "Instance" and typeof(b) == "Instance" then
+		local fromHrp = a.Character and a.Character:FindFirstChild("HumanoidRootPart")
+		local toHrp = b.Character and b.Character:FindFirstChild("HumanoidRootPart")
+		if fromHrp and toHrp then
+			stunBeam(fromHrp, toHrp)
+		end
+		if a == player then
+			play("Boost")
+		end
+		return
+	elseif kind == "waterShot" and typeof(a) == "Instance" and typeof(b) == "Instance" then
+		local fromHrp = a.Character and a.Character:FindFirstChild("HumanoidRootPart")
+		local toHrp = b.Character and b.Character:FindFirstChild("HumanoidRootPart")
+		if fromHrp and toHrp then
+			waterBalloonProjectile(fromHrp, toHrp)
+		end
+		if a == player then
+			play("Jump")
+		end
+		return
+	elseif kind == "bubbleTrap" and typeof(a) == "Instance" then
+		local dur = tonumber(b) or (Config.BUBBLE_TIME or 2.1)
+		if a.Character then
+			spawnBubbleTrap(a.Character, dur)
+		end
+		if a == player and rocketUntil <= now() and furyUntil <= now() then
+			endSlide()
+			endDrift(false)
+			bubbleUntil = math.max(bubbleUntil, now() + dur)
+			table.clear(boosts)
+			playChime(1.4, 0.7)
+			shake(0.6)
+			banner("🫧 비눗방울에 갇혔어요!")
+		end
+		return
+	elseif kind == "rocketRide" and typeof(a) == "Instance" then
+		local dur = tonumber(b) or (Config.ROCKET_TIME or 3.2)
+		if a.Character then
+			spawnRocketVisual(a.Character, dur)
+		end
+		if a == player then
+			endSlide()
+			endDrift(false)
+			stunUntil = 0
+			bubbleUntil = 0
+			slowUntil = 0
+			rocketUntil = now() + dur
+			addBoost(Config.ROCKET_SPEED or 76, dur)
+			pushForward(Config.ROCKET_SPEED or 76)
+			play("StartBoost")
+			local f = feetPos()
+			if f then
+				doubleRingBurst(f, Color3.fromRGB(255, 220, 80), Color3.fromRGB(255, 80, 40), 22, 0.5)
+			end
+			shake(0.7)
+			banner("🚀 로켓 탑승! 초고속 돌파!")
+		end
 		return
 	elseif kind == "shake" then
 		shake(tonumber(a) or 1)
@@ -1784,6 +2324,12 @@ RunService:BindToRenderStep("RunnerCamera", Enum.RenderPriority.Camera.Value + 1
 		camOffset = camOffset:Lerp(offset, alpha)
 		camLook = camLook:Lerp(look, alpha)
 		local cf = CFrame.lookAt(p + camOffset, p + camLook)
+		-- 드리프트 시 카메라가 현재 꺾는 방향으로 부드럽게 기울어 속도감 강화
+		local targetDriftRoll = if drifting and runState == RunStates.Running then -driftLean * math.rad(6.0) else 0
+		driftRoll += (targetDriftRoll - driftRoll) * (1 - math.exp(-dt * 9))
+		if math.abs(driftRoll) > 0.001 then
+			cf *= CFrame.Angles(0, 0, driftRoll)
+		end
 		-- [v5] 놀이공원 맵: 세상이 빙글빙글 (24초마다 6초 동안 한 바퀴 + 평소에는 살짝 흔들림). 조작 방향은 트랙 기준 그대로
 		if GameState:GetAttribute("MapSpin") and runState == RunStates.Running then
 			local t = workspace:GetServerTimeNow()

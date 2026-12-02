@@ -90,23 +90,30 @@ Config.DOUBLE_JUMP_VELOCITY = 58
 Config.FALL_TIMEOUT = 12
 Config.VOID_DEPTH = 30 -- [v2] 기본 트랙 높이보다 이만큼 아래로 떨어지면 체크포인트 복귀
 
--- 아이템전
-Config.ITEM_SLOTS = 2
+-- 아이템전 (슬롯 1칸 — 미사용 시 새 상자를 먹어도 덮어쓰기 안 됨, Z 키로 사용)
+Config.ITEM_SLOTS = 1
 Config.ITEM_BOX_RESPAWN = 3
 Config.SPIN_CYCLE = 24 -- 놀이공원 맵: 세상 회전 주기(초)
 Config.SPIN_TIME = 6 -- 그중 한 바퀴 도는 시간
 Config.FINISH_CUTOFF = 15 -- 스피드전: 1등 도착 후 이 시간 안에 못 들어오면 탈락
 Config.ITEM_BOOST_SPEED = 66
 Config.ITEM_BOOST_TIME = 2.2
+Config.ROCKET_SPEED = 76
+Config.ROCKET_TIME = 3.2
+Config.STUNGUN_TIME = 1.6
+Config.BUBBLE_TIME = 2.1
 Config.SHIELD_TIME = 6
 Config.SLOW_TIME = 1.4
-Config.ItemOrder = { "booster", "trap", "ink", "shield", "lightning" }
+Config.ItemOrder = { "rocket", "stungun", "waterballoon", "shield", "ink", "lightning", "trap" }
 Config.Items = {
-	booster = { name = "부스터", icon = "🚀" },
-	trap = { name = "모래 함정", icon = "🌪️" },
-	ink = { name = "먹물탄", icon = "🦑" },
-	shield = { name = "방패", icon = "🛡️" },
-	lightning = { name = "번개", icon = "⚡" },
+	rocket = { name = "로켓 탑승", icon = "🚀", desc = "초고속 비행 + 무적" },
+	stungun = { name = "스턴건", icon = "🔫", desc = "앞 주자 감전 정지" },
+	waterballoon = { name = "물풍선", icon = "🫧", desc = "비눗방울에 가두기" },
+	shield = { name = "방패", icon = "🛡️", desc = "공격 1회 방어" },
+	ink = { name = "먹물탄", icon = "🦑", desc = "시야 가림 + 감속" },
+	lightning = { name = "번개", icon = "⚡", desc = "앞선 주자 전원 감전" },
+	trap = { name = "모래 함정", icon = "🌪️", desc = "뒤에 함정 설치" },
+	booster = { name = "부스터", icon = "🔥", desc = "순간 가속" },
 }
 --           -- 둘길 표면보다 이만큼 아래(구덩이 물)면 체크포인트 복귀
 
@@ -193,12 +200,22 @@ Config.RunStates = {
 }
 
 -- 효과음 (Creator Store 무료 오디오). 막히면 다른 ID로 교체하세요.
--- [v5] 점프 목소리 (사람 기합 소리, Pro Sound Effects 무료 효과음). 마음에 안 들면 ID 만 바꾸면 됨
+-- [v6] 점프 목소리 (사람 기합 소리: "헛!", "핫!", "흑!" 랜덤 재생)
 Config.VoiceSounds = {
-	Jump = "rbxassetid://9120413475", -- 짧은 "헉!"
-	DoubleJump = "rbxassetid://9120416707", -- 기합 "하얕!"
+	Jump = {
+		"rbxassetid://9120413475",
+		"rbxassetid://136527206567132",
+		"rbxassetid://79325669008079",
+		"rbxassetid://139688511838985",
+		"rbxassetid://139540283473798",
+	},
+	DoubleJump = {
+		"rbxassetid://9120416707",
+		"rbxassetid://9120415730",
+		"rbxassetid://139688511838985",
+	},
 }
-Config.VOICE_VOLUME = 0.8
+Config.VOICE_VOLUME = 1.15
 
 Config.Sounds = {
 	Jump = "rbxassetid://135162567109750",
@@ -209,6 +226,24 @@ Config.Sounds = {
 	InkSplat = "rbxassetid://12222152",
 	Roar = "rbxassetid://9113980319",
 	Slam = "rbxassetid://74149238738530",
+}
+
+-- [v6] 맵 테마별 배경음악 (Roblox 공식 APMOfficial 무료 라이선스 트랙 — 원하면 ID만 교체 가능)
+Config.BGM_VOLUME = 0.45
+Config.MapBGM = {
+	lobby = { id = "rbxassetid://9045602734", title = "스피어 돔 로비", volume = 0.38 },
+	desert = { id = "rbxassetid://9046992352", title = "이집트 피라미드", volume = 0.46 },
+	snow = { id = "rbxassetid://9038469957", title = "설산 빙판", volume = 0.48 },
+	beach = { id = "rbxassetid://1839578771", title = "열대 해변", volume = 0.48 },
+	jungle = { id = "rbxassetid://1836343846", title = "정글 유적", volume = 0.46 },
+	neon = { id = "rbxassetid://9044884387", title = "네온 시티", volume = 0.46 },
+	hell = { id = "rbxassetid://9038837607", title = "지옥 불바다", volume = 0.50 },
+	factory = { id = "rbxassetid://1847003828", title = "태엽 공장", volume = 0.46 },
+	pirate = { id = "rbxassetid://9043602056", title = "해적 항구", volume = 0.48 },
+	space = { id = "rbxassetid://1837596925", title = "별빛 우주정거장", volume = 0.46 },
+	candy = { id = "rbxassetid://1835450413", title = "과자 왕국", volume = 0.46 },
+	carnival = { id = "rbxassetid://1838686530", title = "피에로 놀이공원", volume = 0.46 },
+	results = { id = "rbxassetid://1839181181", title = "라운드 결과", volume = 0.44 },
 }
 
 -- [v3] 굽은 트랙: 모든 좌표 변환은 TrackMath(중심선 적분)를 사용

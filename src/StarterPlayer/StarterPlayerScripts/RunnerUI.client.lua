@@ -221,8 +221,56 @@ local boosterSlots = {}
 for i = 1, Config.BOOSTER_MAX or 2 do
 	boosterSlots[i] = label({ Size = UDim2.fromOffset(30, 30), Text = "🚀", TextSize = 22, BackgroundColor3 = COLORS.bg, BackgroundTransparency = 0.3, LayoutOrder = i, Parent = boosterIcons }, { corner(8) })
 end
+-- [v6] 실시간 속도계 + 드리프트 차징 / 순간부스트 표시
+local speedLabel = label({
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 20, 1, -84),
+	Size = UDim2.fromOffset(130, 34),
+	BackgroundColor3 = COLORS.bg,
+	BackgroundTransparency = 0.25,
+	Font = FONT_FUN,
+	TextSize = 22,
+	TextColor3 = COLORS.accent,
+	Text = "0 km/h",
+	Parent = hud,
+}, { corner(10), outline(1.5) })
+
+local driftBox = create("Frame", {
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 158, 1, -84),
+	Size = UDim2.fromOffset(190, 34),
+	BackgroundColor3 = COLORS.bg,
+	BackgroundTransparency = 0.2,
+	Visible = false,
+	Parent = hud,
+}, { corner(10), border(COLORS.stamina, 2) })
+local driftStroke = driftBox:FindFirstChildOfClass("UIStroke")
+local driftTitle = label({ Position = UDim2.fromOffset(8, 2), Size = UDim2.new(1, -16, 0, 16), Text = "DRIFT", TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Parent = driftBox }, { outline(1.5) })
+local driftBarBg = create("Frame", { Position = UDim2.new(0, 8, 1, -12), Size = UDim2.new(1, -16, 0, 7), BackgroundColor3 = Color3.fromRGB(20, 20, 28), Parent = driftBox }, { round() })
+local driftFill = create("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COLORS.stamina, Parent = driftBarBg }, { round() })
+
 -- 스피드전 컷오프 카운트다운 (1등 도착 후 15초)
 local cutoffLabel = label({ AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 150), Size = UDim2.fromOffset(420, 46), BackgroundColor3 = Color3.fromRGB(150, 20, 30), BackgroundTransparency = 0.15, TextSize = 26, Font = FONT_FUN, Visible = false, Parent = hud }, { corner(12), outline(2) })
+
+-- 도전 모드: 보스와의 거리 + 가까우면 빨간 경고 + 진행 바 위 보스 아이콘
+local bossLabel = label({ AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 150), Size = UDim2.fromOffset(440, 42), BackgroundColor3 = Color3.fromRGB(60, 10, 20), BackgroundTransparency = 0.25, TextSize = 22, Font = FONT_FUN, Visible = false, Parent = hud }, { corner(12), outline(2) })
+local bossVignette = create("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.fromRGB(220, 20, 30),
+	BackgroundTransparency = 1,
+	ZIndex = 1,
+	Parent = gui,
+}, {
+	create("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.1),
+			NumberSequenceKeypoint.new(0.2, 1),
+			NumberSequenceKeypoint.new(0.8, 1),
+			NumberSequenceKeypoint.new(1, 0.1),
+		}),
+	}),
+})
+local bossMarker = label({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(22, 22), Text = "💀", TextSize = 18, ZIndex = 5, Visible = false, Parent = progressBar })
 
 label({
 	AnchorPoint = Vector2.new(0.5, 1),
@@ -230,21 +278,40 @@ label({
 	Size = UDim2.new(1, -32, 0, 20),
 	TextSize = 14,
 	Font = FONT_REG,
-	Text = "←→ 좌우 · SPACE 점프(×2 덤블링) · CTRL+←→ 드리프트 · SHIFT 드리프트/공중 부스트 · ↑ 부스터 · ↓ 슬라이드",
+	Text = "←→ 좌우 · SPACE 점프(×2 덤블링) · CTRL 드리프트(착지 순간 CTRL=부스터) · SHIFT 슬라이딩 · ↑ 부스터 · Z 아이템",
 	Name = "ControlsHint",
 	Parent = hud,
 }, { outline(1.5) })
 local controlsHint = hud:FindFirstChild("ControlsHint") :: TextLabel
 local mapNameLabel = label({ AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 128), Size = UDim2.new(1, -32, 0, 18), TextSize = 14, Font = FONT_REG, TextColor3 = COLORS.sub, Parent = hud }, { outline(1.5) })
 
--- 아이템 슬롯 (아이템전)
-local itemPanel = create("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 12), Size = UDim2.fromOffset(160, 96), BackgroundTransparency = 1, Visible = false, Parent = hud })
-label({ Size = UDim2.new(1, 0, 0, 18), Text = "아이템 (Z 사용)", TextSize = 14, Parent = itemPanel }, { outline(1.5) })
+-- 아이템 슬롯 (오른쪽 하단 1칸 — Z 키로 사용, 비워야 새 아이템 획득)
+local itemPanel = create("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -24, 1, -44), Size = UDim2.fromOffset(116, 128), BackgroundTransparency = 1, Visible = false, Parent = hud })
+label({ Size = UDim2.new(1, 0, 0, 18), Text = "아이템 [Z]", TextSize = 14, TextColor3 = COLORS.accent, Parent = itemPanel }, { outline(1.5) })
 local itemSlots = {}
-for i = 1, Config.ITEM_SLOTS do
-	local slot = create("Frame", { Position = UDim2.fromOffset((i - 1) * 82 + (if i == 1 then 0 else 4), 22), Size = UDim2.fromOffset(if i == 1 then 74 else 60, if i == 1 then 74 else 60), BackgroundColor3 = COLORS.bg, BackgroundTransparency = 0.25, Parent = itemPanel }, { corner(12), border(if i == 1 then COLORS.accent else COLORS.sub, if i == 1 then 3 else 1.5) })
-	local icon = label({ Size = UDim2.fromScale(1, 0.72), Text = "", TextScaled = true, Font = FONT_FUN, Parent = slot })
-	local name = label({ Position = UDim2.fromScale(0, 0.7), Size = UDim2.fromScale(1, 0.28), Text = "", TextSize = 11, Font = FONT_REG, Parent = slot })
+for i = 1, math.max(1, Config.ITEM_SLOTS) do
+	local slot = create("Frame", {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -(i - 1) * 108, 1, 0),
+		Size = UDim2.fromOffset(104, 104),
+		BackgroundColor3 = COLORS.bg,
+		BackgroundTransparency = 0.16,
+		Parent = itemPanel,
+	}, { corner(16), border(COLORS.accent, 3) })
+	local keyBadge = label({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(24, 22),
+		BackgroundColor3 = COLORS.accent,
+		BackgroundTransparency = 0,
+		TextColor3 = COLORS.dark,
+		Text = "Z",
+		TextSize = 13,
+		Parent = slot,
+	}, { corner(6) })
+	local _ = keyBadge
+	local icon = label({ Position = UDim2.fromScale(0, 0.08), Size = UDim2.fromScale(1, 0.58), Text = "", TextScaled = true, Font = FONT_FUN, Parent = slot })
+	local name = label({ Position = UDim2.fromScale(0, 0.68), Size = UDim2.fromScale(1, 0.26), Text = "비어 있음", TextSize = 13, Font = FONT, TextColor3 = COLORS.sub, Parent = slot })
 	itemSlots[i] = { frame = slot, icon = icon, name = name }
 end
 local function refreshItems()
@@ -254,8 +321,10 @@ local function refreshItems()
 	end
 	for i, s in itemSlots do
 		local info = Config.Items[list[i] or ""]
-		s.icon.Text = if info then info.icon else ""
-		s.name.Text = if info then info.name else ""
+		s.icon.Text = if info then info.icon else "❔"
+		s.icon.TextTransparency = if info then 0 else 0.72
+		s.name.Text = if info then info.name else "비어 있음"
+		s.name.TextColor3 = if info then COLORS.text else COLORS.sub
 	end
 end
 player:GetAttributeChangedSignal("Items"):Connect(function()
@@ -353,9 +422,11 @@ local voteResult = label({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2
 
 local tabSpeed = create("TextButton", { Position = UDim2.fromOffset(20, 58), Size = UDim2.fromOffset(180, 38), Font = FONT, TextSize = 17, Text = "🏁 스피드전", ZIndex = 21, Parent = votePanel }, { corner(10) })
 local tabItem = create("TextButton", { Position = UDim2.fromOffset(210, 58), Size = UDim2.fromOffset(180, 38), Font = FONT, TextSize = 17, Text = "🎁 아이템전", ZIndex = 21, Parent = votePanel }, { corner(10) })
+local tabChallenge = create("TextButton", { Position = UDim2.fromOffset(400, 58), Size = UDim2.fromOffset(180, 38), Font = FONT, TextSize = 17, Text = "💀 도전", ZIndex = 21, Parent = votePanel }, { corner(10) })
 local randomBtn = create("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -20, 0, 58), Size = UDim2.fromOffset(150, 38), Font = FONT, TextSize = 17, Text = "🎲 랜덤", ZIndex = 21, Parent = votePanel }, { corner(10) })
 local voteHint = label({ Position = UDim2.fromOffset(20, 100), Size = UDim2.new(1, -40, 0, 20), Text = "카드를 눌러 투표하세요 · 가장 많이 받은 맵으로 출발 (동률이면 무작위)", TextSize = 13, Font = FONT_REG, TextColor3 = COLORS.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 21, Parent = votePanel })
-local grid = create("Frame", { Position = UDim2.fromOffset(20, 128), Size = UDim2.new(1, -40, 1, -146), BackgroundTransparency = 1, ZIndex = 21, Parent = votePanel }, {
+-- 맵이 11개라 세로 스크롤 (한 화면에 5×2 칸)
+local grid = create("ScrollingFrame", { Position = UDim2.fromOffset(20, 128), Size = UDim2.new(1, -40, 1, -146), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, ScrollBarImageColor3 = COLORS.accent, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 21, Parent = votePanel }, {
 	create("UIGridLayout", { CellSize = UDim2.fromOffset(140, 150), CellPadding = UDim2.fromOffset(9, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
 })
 
@@ -402,21 +473,33 @@ local function refreshVote()
 	tabSpeed.TextColor3 = if voteTab == "Speed" then COLORS.dark else COLORS.text
 	tabItem.BackgroundColor3 = if voteTab == "Item" then COLORS.accent else COLORS.bg
 	tabItem.TextColor3 = if voteTab == "Item" then COLORS.dark else COLORS.text
+	tabChallenge.BackgroundColor3 = if voteTab == "Challenge" then COLORS.red else COLORS.bg
+	tabChallenge.TextColor3 = if voteTab == "Challenge" then COLORS.text else COLORS.text
+	voteHint.Text = if voteTab == "Challenge"
+		then "💀 도전 모드: 뒤에서 보스가 쫓아와요. 잡히면 즉시 탈락 (부활 불가)"
+		else "카드를 눌러 투표하세요 · 가장 많이 받은 맵으로 출발 (동률이면 무작위)"
 	local selected = GameState:GetAttribute("SelectedMap") or ""
 	voteResult.Visible = selected ~= ""
 	grid.Visible = selected == ""
 	voteHint.Visible = selected == ""
 	if selected ~= "" then
 		local m = Catalog.ById[selected]
-		voteResult.Text = "맵 결정!\n" .. Catalog.fullName(selected) .. (if m then ("\n" .. (if m.mode == "Item" then "🎁 아이템전" else "🏁 스피드전")) else "")
+		voteResult.Text = "맵 결정!\n" .. Catalog.fullName(selected) .. (if m then ("\n" .. (if m.mode == "Item" then "🎁 아이템전" elseif m.mode == "Challenge" then "💀 도전 모드" else "🏁 스피드전")) else "")
 	end
 end
 tabSpeed.Activated:Connect(function()
 	voteTab = "Speed"
+	grid.CanvasPosition = Vector2.zero
 	refreshVote()
 end)
 tabItem.Activated:Connect(function()
 	voteTab = "Item"
+	grid.CanvasPosition = Vector2.zero
+	refreshVote()
+end)
+tabChallenge.Activated:Connect(function()
+	voteTab = "Challenge"
+	grid.CanvasPosition = Vector2.zero
 	refreshVote()
 end)
 randomBtn.Activated:Connect(function()
@@ -620,6 +703,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	if not racing then
+		bossVignette.BackgroundTransparency = 1
 		return
 	end
 
@@ -627,7 +711,7 @@ RunService.Heartbeat:Connect(function(dt)
 	itemPanel.Visible = itemMode and rs == RunStates.Running
 	mapNameLabel.Text = GameState:GetAttribute("MapName") or ""
 	local ice = GameState:GetAttribute("MapStyle") == "Downhill"
-	controlsHint.Text = (if ice then "❄️ 빙판: 자동 활강 · " else "") .. "←→ 좌우 · SPACE 점프(×2 덤블링) · CTRL+←→ 드리프트 · SHIFT 드리프트/공중 부스트 · ↑ 부스터 · ↓ 슬라이드" .. (if itemMode then " · Z 아이템" else "")
+	controlsHint.Text = (if ice then "❄️ 빙판: 자동 활강 · " else "") .. "←→ 좌우 · SPACE 점프(×2 덤블링) · CTRL 드리프트(착지 순간 CTRL=부스터) · SHIFT 슬라이딩 · ↑ 부스터" .. (if itemMode then " · Z 아이템" else "")
 	local cut = GameState:GetAttribute("CutoffEndsAt") or 0
 	local cutLeft = cut - workspace:GetServerTimeNow()
 	cutoffLabel.Visible = cut > 0 and cutLeft > 0 and state == States.Running
@@ -635,6 +719,31 @@ RunService.Heartbeat:Connect(function(dt)
 		cutoffLabel.Text = if rs == RunStates.Finished then string.format("🏁 남은 사람 도착까지 %d초", math.ceil(cutLeft)) else string.format("⏰ %d초 안에 들어오지 못하면 탈락!", math.ceil(cutLeft))
 		cutoffLabel.BackgroundTransparency = if cutLeft < 5 and math.floor(cutLeft * 4) % 2 == 0 then 0 else 0.15
 	end
+
+	-- 도전 모드: 보스 거리
+	local chaserD = GameState:GetAttribute("ChaserD")
+	local challenge = GameState:GetAttribute("MapMode") == "Challenge"
+	local showBoss = challenge and chaserD ~= nil and state == States.Running and (rs == RunStates.Running or rs == RunStates.Falling or rs == RunStates.Eliminated)
+	local danger = 0
+	if showBoss then
+		local fin = GameState:GetAttribute("FinishDistance") or 1
+		local mon = Catalog.Monsters and Catalog.Monsters[GameState:GetAttribute("MapTheme") or ""]
+		local bossName = if mon then mon.boss else "보스"
+		local gap = math.floor((player:GetAttribute("Progress") or 0) / 100 * fin - chaserD)
+		if rs == RunStates.Eliminated then
+			bossLabel.Text = "💀 " .. bossName .. "에게 잡혔어요 · 관전 중"
+		elseif chaserD < 0 then
+			bossLabel.Text = "💀 " .. bossName .. "가 깨어나고 있어요… 달려요!"
+		else
+			bossLabel.Text = string.format("💀 %s와의 거리 %dm", bossName, math.max(0, gap))
+			danger = math.clamp(1 - (gap - 15) / 60, 0, 1)
+		end
+		bossLabel.BackgroundColor3 = Color3.fromRGB(60, 10, 20):Lerp(Color3.fromRGB(200, 20, 30), danger)
+		bossMarker.Position = UDim2.fromScale(math.clamp(chaserD / fin, 0, 1), 0.5)
+	end
+	bossLabel.Visible = showBoss and not cutoffLabel.Visible
+	bossMarker.Visible = showBoss and chaserD ~= nil and chaserD >= 0
+	bossVignette.BackgroundTransparency = if danger > 0 and rs == RunStates.Running then 1 - danger * (0.45 + math.sin(os.clock() * 12) * 0.15) else 1
 
 	local endsAt = GameState:GetAttribute("RoundEndsAt") or 0
 	if state == States.Running and endsAt > 0 then
@@ -681,7 +790,9 @@ RunService.Heartbeat:Connect(function(dt)
 	if rs == RunStates.Gate then
 		rankLabel.Text = prefix .. "하늘 문 위에서 대기 중"
 	elseif rs == RunStates.Falling then
-		rankLabel.Text = prefix .. "낙하 중! 착지 순간 SPACE = 시작 부스트"
+		rankLabel.Text = prefix .. "낙하 중! 착지 순간 CTRL(또는 SPACE) = 순간 부스터!"
+	elseif rs == RunStates.Eliminated then
+		rankLabel.Text = prefix .. string.format("💀 탈락! 선두를 관전 중 · 기록 %d%%", math.floor(myPct))
 	elseif rs == RunStates.Finished then
 		local fr, ft = player:GetAttribute("FinishRank"), player:GetAttribute("FinishTime")
 		rankLabel.Text = if fr then prefix .. string.format("완주! %d위 · %.2f초", fr, ft or 0) else prefix .. "시간 종료"
@@ -693,6 +804,37 @@ RunService.Heartbeat:Connect(function(dt)
 		teamLabel.Text = string.format('<font color="#F0505A">레드 %d%%</font>  vs  <font color="#468CFA">블루 %d%%</font>', GameState:GetAttribute("RedProgress") or 0, GameState:GetAttribute("BlueProgress") or 0)
 	else
 		teamLabel.Visible = false
+	end
+
+	local kmh = player:GetAttribute("SpeedKmh") or 0
+	speedLabel.Text = string.format("%d km/h", kmh)
+	speedLabel.TextColor3 = if kmh >= 190 then Color3.fromRGB(255, 110, 60) elseif kmh >= 150 then COLORS.accent else COLORS.text
+
+	local isDrifting = player:GetAttribute("Drifting") == true
+	local instReady = player:GetAttribute("InstantReady") == true
+	if isDrifting and rs == RunStates.Running then
+		local tier = player:GetAttribute("DriftTier") or 0
+		local chg = player:GetAttribute("DriftCharge") or 0
+		local col = if tier >= 2 then Color3.fromRGB(210, 95, 255) elseif tier == 1 then Color3.fromRGB(255, 165, 35) else Color3.fromRGB(140, 225, 255)
+		driftBox.Visible = true
+		driftTitle.Text = if tier >= 2 then "🔥 SUPER DRIFT!" elseif tier == 1 then "✨ DRIFT 1단!" else "💨 DRIFT 차징..."
+		driftTitle.TextColor3 = col
+		driftFill.BackgroundColor3 = col
+		driftFill.Size = UDim2.fromScale(math.clamp(chg / 100, 0, 1), 1)
+		if driftStroke then
+			driftStroke.Color = col
+		end
+	elseif instReady and rs == RunStates.Running then
+		driftBox.Visible = true
+		driftTitle.Text = "⚡ SHIFT 순간 부스트!"
+		driftTitle.TextColor3 = Color3.fromRGB(120, 240, 255)
+		driftFill.BackgroundColor3 = Color3.fromRGB(120, 240, 255)
+		driftFill.Size = UDim2.fromScale(1, 1)
+		if driftStroke then
+			driftStroke.Color = Color3.fromRGB(120, 240, 255)
+		end
+	else
+		driftBox.Visible = false
 	end
 
 	local bg = player:GetAttribute("BoosterGauge") or 0

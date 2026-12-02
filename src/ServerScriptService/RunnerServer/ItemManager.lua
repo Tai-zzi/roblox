@@ -49,8 +49,15 @@ function ItemManager.isShielded(p: Player): boolean
 	return (p:GetAttribute("ShieldUntil") or 0) > now()
 end
 
--- 방패가 있으면 막고(소모) false, 없으면 넘어뜨리고 true
+function ItemManager.isRocket(p: Player): boolean
+	return (p:GetAttribute("RocketUntil") or 0) > now()
+end
+
+-- 로켓 탑승 중 무적 / 방패가 있으면 막고(소모) false, 없으면 넘어뜨리고 true
 function ItemManager.tryHit(p: Player, byName: string, reason: string): boolean
+	if ItemManager.isRocket(p) then
+		return false
+	end
 	if ItemManager.isShielded(p) then
 		p:SetAttribute("ShieldUntil", 0)
 		ctx.effect:FireClient(p, "shieldBlock")
@@ -60,34 +67,34 @@ function ItemManager.tryHit(p: Player, byName: string, reason: string): boolean
 	return true
 end
 
--- 순위가 낮을수록 역전 아이템(부스터·번개)이 잘 나옴
+-- 순위가 낮을수록 역전 아이템(로켓·번개·스턴건)이 잘 나옴
 local function roll(p: Player): string
 	local total = #ctx.runners()
 	local rank = p:GetAttribute("Rank") or 1
 	local pos = if total <= 1 then 0.5 else (rank - 1) / (total - 1)
 	local w
 	if pos < 0.34 then
-		w = { booster = 2, trap = 4, ink = 2, shield = 3, lightning = 0 }
+		w = { rocket = 1, stungun = 2, waterballoon = 3, shield = 3, ink = 2, lightning = 0, trap = 3 }
 	elseif pos < 0.67 then
-		w = { booster = 3, trap = 3, ink = 3, shield = 2, lightning = 1 }
+		w = { rocket = 3, stungun = 3, waterballoon = 3, shield = 2, ink = 2, lightning = 1, trap = 2 }
 	else
-		w = { booster = 5, trap = 1, ink = 3, shield = 1, lightning = 2 }
+		w = { rocket = 5, stungun = 3, waterballoon = 3, shield = 1, ink = 2, lightning = 3, trap = 1 }
 	end
 	if total <= 1 then
 		w.lightning = 0
 	end
 	local sum = 0
 	for _, name in Config.ItemOrder do
-		sum += w[name]
+		sum += (w[name] or 1)
 	end
 	local r = math.random() * sum
 	for _, name in Config.ItemOrder do
-		r -= w[name]
+		r -= (w[name] or 1)
 		if r <= 0 then
 			return name
 		end
 	end
-	return "booster"
+	return "rocket"
 end
 
 local function setBoxVisible(box: BasePart, visible: boolean)
@@ -109,19 +116,21 @@ local function onBoxTouched(box: BasePart, hit: BasePart)
 	if not (p and ctx.isRunner(p)) then
 		return
 	end
+	-- [v7] 이미 아이템을 보유 중이면 다른 상자를 먹어도 바뀌지 않음! 아이템을 사용(Z)해 슬롯이 비었을 때만 획득
+	local items = getItems(p)
+	if #items >= Config.ITEM_SLOTS then
+		return
+	end
 	setBoxVisible(box, false)
 	task.delay(Config.ITEM_BOX_RESPAWN, function()
 		if box.Parent then
 			setBoxVisible(box, true)
 		end
 	end)
-	local items = getItems(p)
-	if #items < Config.ITEM_SLOTS then
-		local it = roll(p)
-		table.insert(items, it)
-		setItems(p, items)
-		ctx.effect:FireClient(p, "got", it)
-	end
+	local it = roll(p)
+	table.insert(items, it)
+	setItems(p, items)
+	ctx.effect:FireClient(p, "got", it)
 end
 
 local function hookBox(box: Instance)
@@ -150,6 +159,24 @@ local function runnerAhead(p: Player): Player?
 		if o ~= p then
 			local gap = progressOf(o) - mine
 			if gap >= 0 and gap < bestGap then
+				best, bestGap = o, gap
+			end
+		end
+	end
+	return best
+end
+
+local function nearestOther(p: Player): Player?
+	local ahead = runnerAhead(p)
+	if ahead then
+		return ahead
+	end
+	local mine = progressOf(p)
+	local best, bestGap = nil, math.huge
+	for _, o in ctx.runners() do
+		if o ~= p then
+			local gap = math.abs(progressOf(o) - mine)
+			if gap < bestGap then
 				best, bestGap = o, gap
 			end
 		end
@@ -230,7 +257,49 @@ local function useItem(p: Player)
 	if not hrp then
 		return
 	end
-	if it == "booster" then
+	if it == "rocket" then
+		local dur = Config.ROCKET_TIME or 3.2
+		p:SetAttribute("RocketUntil", now() + dur)
+		ctx.effect:FireAllClients("rocketRide", p, dur)
+	elseif it == "stungun" then
+		local target = nearestOther(p)
+		if target then
+			ctx.effect:FireAllClients("stunShot", p, target)
+			task.delay(0.18, function()
+				if not ctx.isRunner(target) or ItemManager.isRocket(target) then
+					return
+				end
+				if ItemManager.isShielded(target) then
+					target:SetAttribute("ShieldUntil", 0)
+					ctx.effect:FireClient(target, "shieldBlock")
+				else
+					ctx.effect:FireClient(target, "stun", "🔫 " .. p.DisplayName .. "의 스턴건! 잠시 정지!", Config.STUNGUN_TIME or 1.6)
+					ctx.effect:FireClient(p, "hit", "🔫 " .. target.DisplayName .. " 감전!")
+				end
+			end)
+		else
+			ctx.effect:FireClient(p, "noTarget")
+		end
+	elseif it == "waterballoon" then
+		local target = nearestOther(p)
+		if target then
+			ctx.effect:FireAllClients("waterShot", p, target)
+			task.delay(0.55, function()
+				if not ctx.isRunner(target) or ItemManager.isRocket(target) then
+					return
+				end
+				if ItemManager.isShielded(target) then
+					target:SetAttribute("ShieldUntil", 0)
+					ctx.effect:FireClient(target, "shieldBlock")
+				else
+					ctx.effect:FireAllClients("bubbleTrap", target, Config.BUBBLE_TIME or 2.1)
+					ctx.effect:FireClient(p, "hit", "🫧 " .. target.DisplayName .. " 비눗방울 가둠!")
+				end
+			end)
+		else
+			ctx.effect:FireClient(p, "noTarget")
+		end
+	elseif it == "booster" then
 		ctx.effect:FireClient(p, "booster")
 	elseif it == "trap" then
 		spawnTrap(p, hrp)
@@ -240,7 +309,7 @@ local function useItem(p: Player)
 		if target then
 			ctx.effect:FireAllClients("inkShot", p, target)
 			task.delay(0.6, function()
-				if not ctx.isRunner(target) then
+				if not ctx.isRunner(target) or ItemManager.isRocket(target) then
 					return
 				end
 				if ItemManager.isShielded(target) then
@@ -289,6 +358,7 @@ function ItemManager.setEnabled(on: boolean, list: { Player }?)
 	for _, p in list or {} do
 		p:SetAttribute("Items", nil)
 		p:SetAttribute("ShieldUntil", nil)
+		p:SetAttribute("RocketUntil", nil)
 	end
 	for _, trap in CollectionService:GetTagged(Tags.Trap) do
 		trap:Destroy()
